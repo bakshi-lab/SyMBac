@@ -1,5 +1,7 @@
 # Dual-trench design notes
 
+User guide: `docs/dual_trench_guide.md`. Playground: `docs/source/examples/dual_trench_live.py`.
+
 Working notes for the dual-trench (two-channel) mother machine feature.
 Tracks the problem as understood, decisions made, and assumptions that are
 **deliberately simplified for the first version** and may need revisiting.
@@ -343,6 +345,46 @@ config.
   table. Approved change to existing SyMBac code; default grey look is
   visually unchanged.
 
+## Reference images (2026-12-02)
+
+`reference_images/co_culture/2_strain_co_culture_{1,2,3}.png` (untracked,
+excluded locally). Observations:
+- Very small (271x202, 357x202, 440x197 px), 8-bit RGBA PNG, no metadata,
+  soft edges: likely crops/screenshots of a figure or viewer, not raw data.
+  Not usable for calibration or `Renderer` matching.
+- False-colour composites: mother-machine trenches (closed end up, feeding
+  channel at the bottom); one yellow cell protrudes from an open end.
+- Many trench outlines contain two columns of cells, often different
+  colours side by side (e.g. red | cyan): consistent with dual trenches.
+  Some have one colour in both columns (seeded that way, or taken over
+  after crossing? unknown).
+- Three colours (red, yellow, cyan) for a "2 strain" co-culture: meaning
+  unknown.
+- Septum not resolvable; single frames cannot answer Q1-Q3.
+
+## Questions for Erez (meeting 2026-12-03)
+
+Meeting copy: Google Drive, `3body/meetings/2026-12-03_dual-trench-questions-erez.md`.
+
+1. **Answered (user, 2026-12-02): yes**, each trench outline is a dual
+   trench (two channels separated by a septum).
+2. Are these example/illustration images or real data? Can we get raw data:
+   original format (e.g. 16-bit TIFF/ND2), pixel size (µm/px), objective,
+   channels (phase contrast + which fluorescence), frame interval, length
+   of time-lapse?
+3. What do red, yellow and cyan mean for a two-strain co-culture? Which
+   strains and fluorescent proteins? (User has asked; awaiting answer.)
+4. Device dimensions: channel width, length and depth; septum thickness
+   (Q6) and height; is the septum full-length; where is it low?
+5. Crossings: how often; how long does one take (Q1); do cells sit on the
+   barrier (Q2); what happens when the far channel is crowded (Q3); where
+   along the trench; are the strains motile (Q5)?
+6. Trenches with one colour in both channels: seeded that way, or taken
+   over after crossing?
+7. Per-strain cell length at division, width, growth rate and flexibility
+   (for the two species' settings).
+8. Are there segmentations or tracking results we could compare against?
+
 ## Open questions for the user
 
 **To answer from real dual-trench data (no access yet; pinned 2026-12-02):**
@@ -364,7 +406,7 @@ config.
 - [ ] Units of the permeability factor (A3).
 - [ ] Whether to approve the small `Simulation` change needed for extra hooks.
 - [x] `DivisionManager` change (use `cell.config`): done in step 3a.
-- [ ] (For now: `config_overrides` in pixels.) How the user wants to specify species B: same micron-scale arguments as
+- [x] (Done 2026-12-02: `SyMBac.physics.species.Species`, in microns, converted like `Simulation`'s own settings.) How the user wants to specify species B: same micron-scale arguments as
       `Simulation` (width, max length, ...) plus flex settings, or a full
       `CellConfig`?
 - [x] Cap wall thickness next to the septum: at most `barrier_thickness`, reduced so the

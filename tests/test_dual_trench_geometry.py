@@ -94,3 +94,14 @@ def test_characteristic_width_is_one_channel():
 def test_septum_thickness_must_be_positive():
     with pytest.raises(ValueError):
         DualTrenchGeometrySpec(width=W, trench_length=L, septum_thickness=0.0)
+
+
+def test_seed_positions_mirror_across_the_septum():
+    spec, layout = _spec()
+    left = spec.seed_cell_local_position(3.0, channel="left")
+    right = spec.seed_cell_local_position(3.0, channel="right")
+    assert right == pytest.approx((-left[0], left[1]))
+    assert spec.channel_of(layout.to_world_point(left), layout) == "left"
+    assert spec.channel_of(layout.to_world_point(right), layout) == "right"
+    with pytest.raises(ValueError):
+        spec.seed_cell_local_position(3.0, channel="middle")

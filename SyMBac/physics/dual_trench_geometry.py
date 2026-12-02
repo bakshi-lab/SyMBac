@@ -160,9 +160,25 @@ class DualTrenchGeometrySpec(GeometrySpec):
         dx_world, dy_world = layout.world_offset
         return [segment.translated(dx_world, dy_world) for segment in self._local_segments]
 
-    def seed_cell_local_position(self, segment_radius: float) -> tuple[float, float]:
-        """Seed position on the left channel's centre line, below its cap."""
-        return (self._channel_centres[0], self.width / 2.0 + segment_radius * 3.0)
+    def seed_cell_local_position(self, segment_radius: float, channel: str = "left") -> tuple[float, float]:
+        """Seed position on a channel's centre line, below its cap.
+
+        Parameters
+        ----------
+        segment_radius : float
+            Radius of the seed cell's segments.
+        channel : {"left", "right"}
+            Channel to seed. ``Simulation`` seeds its first cell in the left one.
+        """
+        if channel not in ("left", "right"):
+            raise ValueError("channel must be 'left' or 'right'.")
+        centre = self._channel_centres[0 if channel == "left" else 1]
+        return (centre, self.width / 2.0 + segment_radius * 3.0)
+
+    def channel_of(self, position, layout: GeometryLayout) -> str:
+        """Which side of the septum a world-coordinate point is on: ``"left"`` or ``"right"``."""
+        local_x, _ = layout.to_local_point((float(position[0]), float(position[1])))
+        return "left" if local_x < 0.0 else "right"
 
     def positions_within_bounds(
         self,

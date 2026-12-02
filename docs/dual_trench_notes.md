@@ -22,7 +22,10 @@ Tracks the problem as understood, decisions made, and assumptions that are
    rendered frame plus the device mask as PNGs. Renders **without the
    microscope stage**: the stage-1 cell image (`draw_simulation_OPL`) with
    the geometry's `interior_mask` overlaid. No PSF or real image needed.
-3. **Two species.** Seed one cell of each species in its home channel
+3. **Two species.** 3a (done): `CellConfig.SPECIES`, daughters inherit
+   the mother's config, `CellSnapshot.species`. 3b: `Simulation(extra_hooks=...)`
+   and the dual-trench species setup.
+    Seed one cell of each species in its home channel
    (A = left, B = right). Every cell carries its **species identity**,
    inherited by daughters. Home channel follows from species.
 4. **Sealed test.** With `septum_permeability = 0`, a test runs N steps and
@@ -35,8 +38,6 @@ Tracks the problem as understood, decisions made, and assumptions that are
    in the wrong channel. Test: p = 0 gives no crossings; a high p gives some.
 
 **Future steps (agreed, not scheduled):**
-- `DivisionManager` uses the dividing cell's own config (see "Species
-  physics"). Required before species with different physics run correctly.
 - Species-specific physical parameters (flexibility, size, growth) for A and B.
 - Permeability that varies along the septum, p(y) (A2).
 - Hops that push into an occupied space instead of failing (A1).
@@ -61,6 +62,7 @@ passes during setup, and the first physics step happens in the frame loop.
 | D3 | One adjustable factor, `septum_permeability` = probability a cell against the septum hops, per frame. 0 = sealed. | Proposed |
 | D4 | The earlier idea of a shorter septum with a gap at the open end is dropped (superseded by D1–D3). | Proposed |
 | D5 | Every cell carries a **species identity** set at seeding and inherited by daughters. "Home channel" follows from species. "Wrong channel" = current channel ≠ home channel. | Proposed |
+| D7 | **Species is stored on the cell's config** (`CellConfig.SPECIES`), so label and physics cannot disagree. Daughters inherit the mother's config (`DivisionManager`), and `CellSnapshot.species` records it for saved frames, lineage tables and export. Chosen over a side table `{ID: species}` and a separate `SimCell` slot. | **Confirmed by user** |
 | D6 | **The two species have different physical properties** (e.g. *E. coli* vs *B. subtilis*: flexibility, size, growth). Each species has its own `CellConfig`, and every cell, including daughters, must keep its own species' config. | **Confirmed by user** |
 
 ## Assumptions to revisit (simplified for v1)
@@ -144,7 +146,7 @@ A post-division hook cannot fully fix this: it runs *after* `split_cell`, so it
 could set `daughter.config`, but the septum timing and the joint handling
 inside the split have already used the global config.
 
-**Proposed fix (needs approval, it changes an existing class):** in
+**Fix (done in step 3a):** in
 `DivisionManager`, use the dividing cell's own config (`cell.config`) instead
 of `self.config`, and create the daughter with `config=cell.config`. For
 single-species simulations nothing changes, because every cell's config *is*
@@ -208,9 +210,7 @@ config.
 
 - [ ] Units of the permeability factor (A3).
 - [ ] Whether to approve the small `Simulation` change needed for extra hooks.
-- [x] `DivisionManager` change (use `cell.config`): **agreed as a future
-      step, not implemented yet.** Must land before two species with
-      different physics can run correctly.
+- [x] `DivisionManager` change (use `cell.config`): done in step 3a.
 - [ ] How the user wants to specify species B: same micron-scale arguments as
       `Simulation` (width, max length, ...) plus flex settings, or a full
       `CellConfig`?

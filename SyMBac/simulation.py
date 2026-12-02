@@ -90,6 +90,7 @@ class Simulation:
         brownian_backoff_attempts=5,
         brownian_application_mode="teleport",
         brownian_projection_angular_damping=0.35,
+        extra_hooks=None,
     ):
         """
         Initialising a Simulation object
@@ -194,6 +195,15 @@ class Simulation:
         brownian_projection_angular_damping : float, optional
             Angular damping factor applied when projection safety correction is
             needed in ``velocity`` or ``impulse`` modes. Must be in ``[0, 1]``.
+        extra_hooks : dict or None, optional
+            Additional hooks for the physics ``Simulator``, keyed by event:
+            ``"post_init"``, ``"pre_cell_grow"``, ``"post_cell_grow"``,
+            ``"post_division"`` or ``"post_step"``. Each value is a list of
+            callables with the signature that event expects (see
+            ``SyMBac.physics.simulator.Simulator``). They run after the
+            built-in hooks for the same event, so for example the device walls
+            exist before an extra ``post_init`` hook runs. ``None`` (default)
+            adds nothing.
         """
         api_name = f"{self.__class__.__name__}.__init__()"
         _require_provided(api_name, "cell_width", cell_width)
@@ -243,6 +253,7 @@ class Simulation:
             or not (0.0 <= brownian_projection_angular_damping <= 1.0)
         ):
             raise ValueError("brownian_projection_angular_damping must be in [0.0, 1.0].")
+        extra_hooks = self._validate_extra_hooks(extra_hooks)
 
         self.trench_length = trench_length
         self.trench_width = trench_width
@@ -277,6 +288,7 @@ class Simulation:
         self.brownian_backoff_attempts = int(brownian_backoff_attempts)
         self.brownian_application_mode = brownian_application_mode
         self.brownian_projection_angular_damping = float(brownian_projection_angular_damping)
+        self.extra_hooks = extra_hooks
 
         os.makedirs(self.save_dir, exist_ok=True)
 
@@ -305,6 +317,29 @@ class Simulation:
                     "Legacy simulation artifacts are no longer supported. "
                     "Regenerate the simulation with the current segment-based engine."
                 )
+
+    _HOOK_EVENTS = ("post_init", "pre_cell_grow", "post_cell_grow", "post_division", "post_step")
+
+    @classmethod
+    def _validate_extra_hooks(cls, extra_hooks):
+        """Return ``extra_hooks`` as ``{event: [callables]}`` for every event."""
+        resolved = {event: [] for event in cls._HOOK_EVENTS}
+        if extra_hooks is None:
+            return resolved
+        if not isinstance(extra_hooks, dict):
+            raise TypeError("extra_hooks must be a dict mapping event names to lists of hooks.")
+        unknown = set(extra_hooks) - set(cls._HOOK_EVENTS)
+        if unknown:
+            raise ValueError(
+                f"Unknown extra_hooks event(s): {sorted(unknown)}. "
+                f"Valid events: {list(cls._HOOK_EVENTS)}."
+            )
+        for event, hooks in extra_hooks.items():
+            hooks = list(hooks)
+            if not all(callable(hook) for hook in hooks):
+                raise TypeError(f"Every extra_hooks['{event}'] entry must be callable.")
+            resolved[event] = hooks
+        return resolved
 
     @staticmethod
     def _loaded_timeseries_uses_segments(cell_timeseries):
@@ -686,14 +721,21 @@ class Simulation:
         def post_growth_width_sync(cell):
             cell.apply_current_width_to_segments()
 
+        # Built-in hooks first, then any user-supplied extra_hooks for the same event.
+        extra = self.extra_hooks
         sim = Simulator(
             physics_config=physics_config,
             initial_cell_config=cell_config,
-            post_init_hooks=[create_geometry],
-            pre_cell_grow_hooks=[cell_growth_rate_updater],
-            post_cell_grow_hooks=[post_growth_width_sync],
-            post_step_hooks=post_step_hooks,
-            post_division_hooks=[resample_max_lengths_after_division, track_lineage, mark_just_divided],
+            post_init_hooks=[create_geometry, *extra["post_init"]],
+            pre_cell_grow_hooks=[cell_growth_rate_updater, *extra["pre_cell_grow"]],
+            post_cell_grow_hooks=[post_growth_width_sync, *extra["post_cell_grow"]],
+            post_step_hooks=[*post_step_hooks, *extra["post_step"]],
+            post_division_hooks=[
+                resample_max_lengths_after_division,
+                track_lineage,
+                mark_just_divided,
+                *extra["post_division"],
+            ],
         )
 
         # Initialize lineage for seed cell(s)

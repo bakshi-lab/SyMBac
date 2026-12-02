@@ -51,6 +51,34 @@ Tracks the problem as understood, decisions made, and assumptions that are
    - All in one `SeptumCrossing` object, `SyMBac/physics/septum_crossing.py`.
    - Counter: per frame and species, `total`, `in_home_channel`,
      `crossing`, `in_other_channel`.
+   - **5a-2 prototype findings (2026-12-02, not committed):** in a packed
+     single-file channel there is no room for an extra cell unless the far
+     column moves along the channel, so a sideways drive either bulldozes
+     (velocity override: cell-cell overlap median 0.34 radii vs 0.02 without
+     crossings; force limited to 30x a typical septum press: overlap p90 0.37)
+     or stalls (limit 1x: 6 starts, 0 finished, cells hang part-way in 31% of
+     cell-frames). "Daughters inherit the crossing" cascades while a cell
+     hangs (6 starts -> 96 inherits). Progress-based give-up misses slow
+     creep. Design revision pending user decision.
+   - **"Try and see" re-measured (push_strength 3/10/30, permeability 0.02,
+     60 frames):** a cell part-way across sits in both packed columns, which
+     push on it lengthways, so it wedges and cannot finish or fall back;
+     wedged cells divide and daughters over the septum continue (6 starts ->
+     92 continuing daughters at 3x; 24% of cell-frames part-way). Only 30x
+     usually breaks through (13 across, 8 fell back), with overlap p90 0.39
+     radii vs 0.04 without crossings. Proposed next: "perch and drop" (climb
+     onto the septum top, drop into adjacent space when it opens; local).
+   - **Built (5a-2): energy-barrier "try and see" with option 3 (A10).**
+     `SeptumCrossing(geometry, permeability, push_strength=10,
+     crossing_frames=3, give_up_frames=10, seed)`; phases climb -> commit
+     (centre past the septum's middle) -> drop, or climb -> give_up -> fall;
+     divisions send each part downhill. Measured at push 10x, permeability
+     0.02, 60 frames: 1.0 µm septum: 5% of cell-frames part-way, 4% in the
+     other channel, overlap p90 0.27 radii; 0.3 µm septum: 8%, 6%, p90 0.21
+     (no crossings: p90 0.04). Committed cells often balance straddling the
+     barrier in a packed trench and divide there (A10, check with real data).
+     Reference images: `reference_images/co_culture/` (untracked, locally
+     excluded via `.git/info/exclude`).
    - **5a-1 (done):** `"post_frame"` event in `Simulation(extra_hooks=...)`.
      **5a-2:** crossing mechanics + counter. **5b:** renderer shows cells
      over the septum (needs approval: `Renderer` change).
@@ -154,6 +182,35 @@ barrier that 2D forces cannot reproduce. **Consequence:** mechanism 1 can
 decide *when and where* a crossing starts (pressure-weighted), but the
 movement across needs an explicit, documented sideways drive (a stand-in
 for the 3D climb), with its speed as a parameter (relates to Q1).
+
+### A9. Modelling principle: only local physics (user, 2026-12-02)
+- Cells must not "know" anything they cannot touch. Rejected: starting a
+  crossing only when the far side has free space (a non-local, "psychic"
+  check).
+- A crossing cell would physically push a space for itself. In 2D that means
+  shoving the far column along the channel against growth pressure, so how
+  hard a climbing cell can push relative to the trench's pressure is a model
+  parameter (`push_strength`), to calibrate against real data (Q3).
+
+### A10. Crossing as an energy barrier (user, 2026-12-02)
+- Climbing onto the barrier is the hard, rare part (started by pressure,
+  by chance). Once a cell's centre is past the middle of the septum it is
+  committed and drops into the far channel ("activation energy"). An
+  attempt that does not get past the middle within `give_up_frames` slides
+  back to its own side.
+- A thin septum leaves no room to "perch" on top, so a cell halfway over
+  straddles both channels and must drop one way or the other.
+- **Packed far channel (chosen: option 3):** the drop pushes with limited
+  strength (`push_strength`), so the cell squeezes in where the far side
+  yields and balances straddling the top where it does not, until space
+  opens. Rejected: always forcing its way in (option 1, overlap up to ~0.4
+  radii); always waiting for space without pushing (option 2).
+- After a division mid-attempt, each part goes downhill: past the middle ->
+  drops to the far side; not past -> continues the attempt; clear on its own
+  side -> stays.
+- **CHECK AGAINST REAL DATA:** whether cells ever balance straddling the
+  barrier (Q2), how far side crowding affects landing (Q3), and the
+  midpoint "commit" itself (Q1, Q5).
 
 ### A5. Species rendering
 - Resolved in part: the species **must** differ physically (see D6).
@@ -296,6 +353,8 @@ config.
       and push others along, or wait / go back?
 - [ ] Q4. Does a cell on top of the PDMS look different (focus,
       brightness) from one in a channel? Affects rendering.
+- [ ] Q6. How thick is the real septum? Tests use 1.0 µm and 0.3 µm. A
+      thinner septum makes a straddling cell overlap both columns more.
 - [ ] Q5. What drives a crossing: being pushed sideways (crowding, growth
       pressure, buckling), growing over the barrier pole-first, or motility?
       Are the strains motile in the device? (See A8; v1 uses mechanism 1.)

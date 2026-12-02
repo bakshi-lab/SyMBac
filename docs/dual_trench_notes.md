@@ -32,7 +32,8 @@ Tracks the problem as understood, decisions made, and assumptions that are
     Seed one cell of each species in its home channel
    (A = left, B = right). Every cell carries its **species identity**,
    inherited by daughters. Home channel follows from species.
-4. **Sealed test.** With `septum_permeability = 0`, a test runs N steps and
+4. **Sealed test (done).** `tests/test_dual_trench_sealed.py`; see "Sealed septum findings".
+    With `septum_permeability = 0`, a test runs N steps and
    asserts no cell's centre ever enters the other species' channel.
 5. **Leaky septum.** The septum stays full-length and solid in the physics.
    Add `septum_permeability`, the per-frame chance that a cell lying against
@@ -183,6 +184,21 @@ config.
   (`simulation.py:335–402`). A second species needs its own parameter set and
   its own conversion, and its seed needs its own `START_POS` in the right
   channel (`CellConfig` is frozen, so use `dataclasses.replace`).
+
+## Sealed septum findings (step 4)
+
+- Over 40–60 frame two-species runs (≈750 cell snapshots each) no cell
+  centre, and no single segment, entered the other channel: default
+  (`teleport`) jitter on or off, `velocity` and `impulse` jitter modes, and
+  septa of 1.0 µm and 0.3 µm.
+- The test fails as intended when the septum segment is removed (species B
+  cells reach the left channel by frame 5).
+- Walls are slightly soft: under growth pressure, segment centres get within
+  ~0.45 radii of a wall face in the default mode (the ball overlaps the wall
+  by about half a radius). The single trench's side walls show the same
+  (~0.47 radii), so this is existing pymunk contact behaviour, not the
+  septum. `velocity`/`impulse` modes project bodies back and hold 1.0 radii.
+  A septum thinner than about one cell radius would leave little margin.
 
 ## Rendering notes
 

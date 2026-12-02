@@ -164,14 +164,31 @@ def test_attempt_that_cannot_pass_the_middle_gives_up_and_falls_back():
     assert crossing.events[-1].to_channel == "left"
 
 
-def test_committed_attempt_balances_on_the_barrier_when_the_far_side_does_not_yield():
+def _blocked_after_commit(give_up_frames):
+    """A cell that can pass the septum's middle but not get into the far channel."""
     geometry = _geometry()
-    sim, crossing, layout = _single_cell_sim(geometry, give_up_frames=4)
+    sim, crossing, layout = _single_cell_sim(geometry, give_up_frames=give_up_frames)
     _add_obstacle(sim, layout, geometry, face_x=geometry.septum_thickness / 2.0 + 0.5 * RADIUS)
     _force_start(sim, crossing)
+    return sim, crossing
+
+
+def test_committed_attempt_falls_back_when_the_far_side_does_not_yield():
+    sim, crossing = _blocked_after_commit(give_up_frames=4)
+    _run_frames(sim, crossing, 20)
+
+    assert _kinds(crossing) == ["start", "commit", "give_up", "finish"]
+    assert crossing.events[-1].to_channel == "left"  # back home, not living in the septum
+    commit, give_up = crossing.events[1], crossing.events[2]
+    assert give_up.frame - commit.frame == 4
+    assert crossing.crossing_cell_ids == set()
+
+
+def test_without_give_up_a_committed_cell_stays_on_the_barrier():
+    sim, crossing = _blocked_after_commit(give_up_frames=None)
     _run_frames(sim, crossing, 15)
 
-    assert _kinds(crossing) == ["start", "commit"]  # committed: never gives up, cannot finish
+    assert _kinds(crossing) == ["start", "commit"]
     assert crossing.crossing_cell_ids == {sim.cells[0].group_id}
 
 
@@ -201,6 +218,15 @@ def test_after_division_each_part_goes_downhill():
     assert crossing.crossing_cell_ids == {2}
     assert crossing._attempts[2].phase == "drop"
     assert _kinds(crossing) == ["start", "stay", "inherit"]
+
+    assert crossing._attempts[2].committed == crossing._attempts[2].started  # mother's clock, not a fresh one
+
+    falling = SeptumCrossing(geometry, permeability=1.0)
+    mother, daughter = cell_at(left_centre, 5), cell_at(2.0, 6)
+    falling._start(mother)
+    falling._attempts[5].phase = "fall"
+    falling._on_division(mother, daughter)
+    assert falling._attempts[6].phase == "fall"  # a falling cell's daughter does not turn back
 
     both_home = SeptumCrossing(geometry, permeability=1.0)
     mother, daughter = cell_at(left_centre, 3), cell_at(left_centre, 4)

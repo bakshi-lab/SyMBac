@@ -18,16 +18,17 @@ physics a crossing is a blind "try and see":
    where the far side yields it wedges in, and where the far side pushes back
    harder it stalls. The push stands in for the 3D climb over the barrier,
    which 2D forces cannot produce.
-4. **Energy barrier** (design notes A10): once the cell's centre is past the
-   middle of the septum it is committed and drops towards the far channel;
-   an attempt whose centre has not passed the middle within
-   ``give_up_frames`` frames falls back towards its own channel (``None``:
-   never). A committed or falling cell keeps going until it is clear of the
-   septum, so where its destination does not yield it balances straddling
-   the barrier until space opens.
+4. **Energy barrier** (design notes A10, A11): once the cell's centre is past
+   the middle of the septum it is committed and drops towards the far
+   channel. Balancing on top of a barrier is unstable, so no cell stays
+   there: an attempt that has not passed the middle within
+   ``give_up_frames`` of starting, or a committed cell that has not got into
+   the far channel within ``give_up_frames`` of committing, falls back into
+   its own channel (``None``: never give up; cells can stay on the barrier).
 5. **Dividing mid-attempt**: each part goes downhill by where its own centre
    is: past the middle, it drops to the far side; not past, it continues the
-   attempt; clear of the septum on its own side, it stays there.
+   attempt; clear of the septum on its own side, it stays there. Parts keep
+   their mother's clock, so a lineage cannot live on the barrier.
 
 Example
 -------
@@ -73,8 +74,8 @@ class CrossingEvent:
         The cell's ``CellConfig.SPECIES``.
     kind : str
         ``"start"``; ``"commit"`` (centre past the middle of the septum, now
-        dropping to ``to_channel``); ``"give_up"`` (falling back towards
-        ``to_channel``, its own channel); ``"finish"`` (clear of the septum in
+        dropping to ``to_channel``); ``"give_up"`` (out of time, falling back
+        towards ``to_channel``, its own channel); ``"finish"`` (clear of the septum in
         ``to_channel``); ``"inherit"`` (a daughter born over the septum
         continues); ``"stay"`` (after a division, this part was clear on its
         own side and stays there).
@@ -97,7 +98,8 @@ class CrossingEvent:
 class _Attempt:
     origin: str
     started: int  # frame
-    phase: str = "climb"  # "climb" (may give up), "drop" (committed), "fall" (going back)
+    phase: str = "climb"  # "climb" or "drop" (both time out), "fall" (going back)
+    committed: int | None = None  # frame the centre passed the middle
 
     @property
     def towards_far(self) -> float:
@@ -131,9 +133,10 @@ class SeptumCrossing:
     crossing_frames : float
         Frames an unobstructed crossing takes (sets the push's target speed).
     give_up_frames : int or None
-        Frames after starting within which a climbing cell's centre must get
-        past the middle of the septum; otherwise it falls back. ``None``:
-        never give up.
+        Frames a climbing cell has to get its centre past the middle of the
+        septum, and then a committed cell has to get into the far channel;
+        otherwise it falls back into its own channel. ``None``: never give
+        up, so cells can stay on the barrier indefinitely.
     seed : int or None
         Seed for this object's random number generator.
 
@@ -230,7 +233,7 @@ class SeptumCrossing:
                 continue
             self._set_passing(cell, True)  # segments added by growth start with the default filter
             if attempt.phase == "climb" and self._past_middle(cell, attempt):
-                attempt.phase = "drop"
+                attempt.phase, attempt.committed = "drop", self._frame
                 self._log(cell, "commit", attempt.origin, _other(attempt.origin))
             if self._is_clear(cell, attempt.direction):
                 self._finish(cell, attempt)
@@ -257,9 +260,9 @@ class SeptumCrossing:
                 self._set_passing(part, False)
                 self._log(part, "stay", _other(attempt.origin), attempt.origin)
                 continue
-            part_attempt = replace(attempt)
-            if self._past_middle(part, part_attempt):
-                part_attempt.phase = "drop"
+            part_attempt = replace(attempt)  # same clock as the mother
+            if part_attempt.phase == "climb" and self._past_middle(part, part_attempt):
+                part_attempt.phase, part_attempt.committed = "drop", attempt.started
             self._attempts[part.group_id] = part_attempt
             self._set_passing(part, True)
             if part is daughter:
@@ -273,13 +276,22 @@ class SeptumCrossing:
         live = {cell.group_id: cell for cell in sim.cells}
         for cell_id in [cell_id for cell_id in self._attempts if cell_id not in live]:
             del self._attempts[cell_id]  # left the trench or lysed mid-attempt
+        self._advance_attempts(live)
+        self._start_attempts(live)
+        self._press.clear()
+        self._frame += 1
 
+    def _advance_attempts(self, live) -> None:
+        """Once per frame: time out attempts (see ``give_up_frames``)."""
         if self.give_up_frames is not None:
             for cell_id, attempt in self._attempts.items():
-                if attempt.phase == "climb" and self._frame - attempt.started >= self.give_up_frames:
+                since = attempt.started if attempt.phase == "climb" else attempt.committed
+                if attempt.phase != "fall" and self._frame - since >= self.give_up_frames:
                     attempt.phase = "fall"
                     self._log(live[cell_id], "give_up", _other(attempt.origin), attempt.origin)
 
+    def _start_attempts(self, live) -> None:
+        """Once per frame: pressing cells try to climb, with pressure-weighted chance."""
         pressing = {
             cell_id: press
             for cell_id, press in self._press.items()
@@ -293,8 +305,6 @@ class SeptumCrossing:
                     chance = min(1.0, self.permeability * pressing[cell_id] / typical)
                     if self._rng.random() < chance:
                         self._start(live[cell_id])
-        self._press.clear()
-        self._frame += 1
 
     # --- helpers ---------------------------------------------------------------
 
@@ -356,6 +366,7 @@ class SeptumCrossing:
                 y=y,
             )
         )
+
 
 
 def classify_channel(snapshot, geometry: DualTrenchGeometrySpec, layout: GeometryLayout | None = None) -> str:

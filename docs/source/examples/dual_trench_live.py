@@ -1,7 +1,7 @@
 """Watch a dual-trench simulation in SyMBac's live viewer.
 
 Same device as ``dual_trench_preview.py`` (sizes in microns, converted to
-simulation pixels). Only the left channel is seeded at this stage.
+simulation pixels): species A in the left channel, species B in the right.
 
 Requires pyqtgraph and a Qt binding. Run from the repository root:
 
@@ -9,8 +9,9 @@ Requires pyqtgraph and a Qt binding. Run from the repository root:
 
 Close the window to stop early.
 
-Colours: the user's soft PiYG palette (accessibility). Cells in soft PiYG
-pink (species A), walls in light neutral grey, off-white background.
+Colours: the user's soft PiYG palette (accessibility). Species A in soft
+PiYG pink, species B in soft PiYG green, walls in light neutral grey,
+off-white background.
 """
 import sys
 import tempfile
@@ -20,6 +21,7 @@ from matplotlib.colors import to_rgb
 
 import SyMBac.live_viewer as live_viewer
 from SyMBac.physics.dual_trench_geometry import DualTrenchGeometrySpec
+from SyMBac.physics.dual_trench_species import seed_right_channel
 from SyMBac.simulation import Simulation
 
 
@@ -31,22 +33,23 @@ def _rgb255(hex_colour):
 PALETTE = {
     "background": _rgb255("#F7F7F6"),
     "walls": _rgb255("#D1D1D6"),
-    "species_a": _rgb255("#e897c4"),
-    "species_b": _rgb255("#9acd61"),
+    "A": _rgb255("#e897c4"),
+    "B": _rgb255("#9acd61"),
 }
 
 
 def piyg_lookup_table():
-    """Colour table for the viewer's greyscale frame (0 background, 96 walls, 255 cells)."""
+    """Colour table for the viewer's frame: background, walls, then one colour per species."""
     lut = np.empty((256, 3), dtype=np.uint8)
     lut[:] = PALETTE["background"]
-    lut[96] = PALETTE["walls"]  # render_live_frame_image's default wall_value
-    lut[255] = PALETTE["species_a"]  # every cell; the viewer cannot tell species apart
+    lut[live_viewer.WALL_VALUE] = PALETTE["walls"]
+    for species in ("A", "B"):
+        lut[live_viewer.species_value(species)] = PALETTE[species]
     return lut
 
 
 class PiYGLiveViewer(live_viewer.LiveSimulationViewer):
-    """The standard live viewer with a PiYG colour table."""
+    """The standard live viewer with the soft PiYG colour table."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -67,6 +70,12 @@ PIX_MIC_CONV, RESIZE = 0.065, 3
 scale = RESIZE / PIX_MIC_CONV
 channel_width_um, trench_length_um, septum_um = 1.45, 14.25, 1.0
 
+geometry = DualTrenchGeometrySpec(
+    width=channel_width_um * scale,
+    trench_length=trench_length_um * scale,
+    septum_thickness=septum_um * scale,
+)
+
 sim = Simulation(
     trench_length=trench_length_um,  # required, but the custom geometry sets the shape
     trench_width=channel_width_um,
@@ -81,10 +90,8 @@ sim = Simulation(
     lysis_p=0.0,
     save_dir=tempfile.mkdtemp(),
     resize_amount=RESIZE,
-    geometry=DualTrenchGeometrySpec(
-        width=channel_width_um * scale,
-        trench_length=trench_length_um * scale,
-        septum_thickness=septum_um * scale,
-    ),
+    geometry=geometry,
+    cell_config_overrides={"SPECIES": "A"},
+    extra_hooks={"post_init": [seed_right_channel(geometry, species="B")]},
 )
 sim.run_simulation(show_window=True)

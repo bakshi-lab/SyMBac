@@ -40,3 +40,37 @@ def test_render_live_frame_image_draws_trench_and_cells():
     assert np.count_nonzero(image == 96) > 0
     assert image[wall_y, left_x] == 96
     assert image[wall_y, right_x] == 96
+
+
+def test_species_values_are_distinct_stable_and_avoid_walls():
+    from SyMBac.live_viewer import CELL_VALUE, WALL_VALUE, species_value
+
+    assert species_value(None) == CELL_VALUE
+    a, b = species_value("live-test-A"), species_value("live-test-B")
+    assert a != b
+    assert species_value("live-test-A") == a
+    assert {a, b}.isdisjoint({0, WALL_VALUE, CELL_VALUE})
+
+
+def test_cells_are_drawn_with_their_species_value():
+    import pymunk
+
+    from SyMBac.live_viewer import build_live_frame_segments, species_value
+    from SyMBac.physics.config import CellConfig
+    from SyMBac.physics.simcell import SimCell
+
+    space = pymunk.Space()
+    cells = [
+        SimCell(space, config=CellConfig(SPECIES="live-test-A"), start_pos=(60.0, 60.0), group_id=1),
+        SimCell(space, config=CellConfig(SPECIES="live-test-B"), start_pos=(60.0, 200.0), group_id=2),
+        SimCell(space, config=CellConfig(), start_pos=(60.0, 340.0), group_id=3),
+    ]
+    frame_segments = build_live_frame_segments(cells)
+    assert [entry[2] for entry in frame_segments] == [
+        species_value("live-test-A"), species_value("live-test-B"), species_value(None)
+    ]
+
+    image = render_live_frame_image(frame_segments, [], (420, 400))
+    for cell, (_, _, value) in zip(cells, frame_segments):
+        x, y = cell.physics_representation.segments[0].position
+        assert image[int(round(y)), int(round(x))] == value

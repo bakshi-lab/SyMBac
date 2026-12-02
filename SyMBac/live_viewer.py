@@ -1,9 +1,48 @@
 import numpy as np
 from skimage.draw import disk
 
+#: Pixel value of the device walls in live preview frames.
+WALL_VALUE = 96
+#: Pixel value of cells without a species label (``CellConfig.SPECIES is None``).
+CELL_VALUE = 255
+_species_values = {}
+
+
+def species_value(species):
+    """Pixel value used for a species' cells in live preview frames.
+
+    Unlabelled cells (``species is None``) use :data:`CELL_VALUE`. Each species
+    label gets its own value, 254 downwards (skipping :data:`WALL_VALUE`), fixed
+    for the rest of the Python session, so a viewer can map species to colours
+    with a lookup table indexed by these values.
+
+    Parameters
+    ----------
+    species : str or None
+        A ``CellConfig.SPECIES`` label.
+
+    Returns
+    -------
+    int
+        Pixel value in ``1..255``.
+    """
+    if species is None:
+        return CELL_VALUE
+    if species not in _species_values:
+        used = set(_species_values.values())
+        free = [value for value in range(CELL_VALUE - 1, 0, -1) if value != WALL_VALUE and value not in used]
+        if not free:
+            raise ValueError("Too many species to give each a distinct live-viewer value.")
+        _species_values[species] = free[0]
+    return _species_values[species]
+
 
 def build_live_frame_segments(cells):
-    """Extract segment-chain geometry for the live viewer."""
+    """Extract segment-chain geometry for the live viewer.
+
+    Returns a list of ``(positions, radii, value)`` per cell, where ``value``
+    is :func:`species_value` of the cell's ``config.SPECIES``.
+    """
     frame_segments = []
     for cell in cells:
         physics_rep = getattr(cell, "physics_representation", None)
@@ -18,7 +57,8 @@ def build_live_frame_segments(cells):
             [float(getattr(segment, "radius", 0.0)) for segment in segments],
             dtype=np.float64,
         )
-        frame_segments.append((positions, radii))
+        species = getattr(getattr(cell, "config", None), "SPECIES", None)
+        frame_segments.append((positions, radii, species_value(species)))
     return frame_segments
 
 
@@ -36,14 +76,20 @@ def _draw_thick_segment(image, p1, p2, thickness, value):
         image[rr, cc] = value
 
 
-def render_live_frame_image(frame_segments, static_segments, scene_shape, wall_value=96):
-    """Rasterize exact geometry segments plus current cells into a preview image."""
+def render_live_frame_image(frame_segments, static_segments, scene_shape, wall_value=WALL_VALUE):
+    """Rasterize exact geometry segments plus current cells into a preview image.
+
+    ``frame_segments`` entries are ``(positions, radii)`` or
+    ``(positions, radii, value)``; cells without a value are drawn as
+    :data:`CELL_VALUE`.
+    """
     image = np.zeros(scene_shape, dtype=np.uint8)
 
     for segment in static_segments:
         _draw_thick_segment(image, segment.p1, segment.p2, segment.thickness, wall_value)
 
-    for positions, radii in frame_segments:
+    for positions, radii, *value in frame_segments:
+        cell_value = value[0] if value else CELL_VALUE
         if len(positions) == 0:
             continue
 
@@ -54,7 +100,7 @@ def render_live_frame_image(frame_segments, static_segments, scene_shape, wall_v
             py = float(position[1])
             pr = max(1.0, float(radius))
             rr, cc = disk((py, px), pr, shape=image.shape)
-            image[rr, cc] = 255
+            image[rr, cc] = cell_value
 
             if prev_position is not None:
                 distance = float(np.hypot(px - prev_position[0], py - prev_position[1]))
@@ -66,7 +112,7 @@ def render_live_frame_image(frame_segments, static_segments, scene_shape, wall_v
                     iy = prev_position[1] + alpha * (py - prev_position[1])
                     ir = max(1.0, prev_radius + alpha * (pr - prev_radius))
                     rr, cc = disk((iy, ix), ir, shape=image.shape)
-                    image[rr, cc] = 255
+                    image[rr, cc] = cell_value
 
             prev_position = (px, py)
             prev_radius = pr

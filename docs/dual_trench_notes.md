@@ -23,8 +23,12 @@ Tracks the problem as understood, decisions made, and assumptions that are
    microscope stage**: the stage-1 cell image (`draw_simulation_OPL`) with
    the geometry's `interior_mask` overlaid. No PSF or real image needed.
 3. **Two species.** 3a (done): `CellConfig.SPECIES`, daughters inherit
-   the mother's config, `CellSnapshot.species`. 3b: `Simulation(extra_hooks=...)`
-   and the dual-trench species setup.
+   the mother's config, `CellSnapshot.species`. 3b (done): `Simulation(extra_hooks=...)`;
+   `seed_right_channel(geometry, species, config_overrides)` in
+   `SyMBac/physics/dual_trench_species.py` seeds species B; species A is set
+   with `cell_config_overrides={"SPECIES": "A"}`. Species B's
+   `config_overrides` are in simulation-pixel units (micron-level species
+   settings are still an open question).
     Seed one cell of each species in its home channel
    (A = left, B = right). Every cell carries its **species identity**,
    inherited by daughters. Home channel follows from species.
@@ -201,17 +205,18 @@ config.
   `#9acd61` (PiYG 0.75).
 - `dual_trench_live.py` recolours SyMBac's live viewer from the script
   (a colour table on a subclass), without editing `SyMBac/live_viewer.py`.
-- The live viewer draws every cell with the same value (255), so it cannot
-  colour cells by species. Showing A pink / B green live would need
-  `render_live_frame_image` to take a per-cell value: a change to existing
-  SyMBac code, needs approval (step 3 or later).
+- The live viewer marks each cell with `species_value(config.SPECIES)`
+  (`SyMBac/live_viewer.py`; unlabelled cells stay 255, walls 96), so
+  `dual_trench_live.py` colours species A pink and B green with a lookup
+  table. Approved change to existing SyMBac code; default grey look is
+  visually unchanged.
 
 ## Open questions for the user
 
 - [ ] Units of the permeability factor (A3).
 - [ ] Whether to approve the small `Simulation` change needed for extra hooks.
 - [x] `DivisionManager` change (use `cell.config`): done in step 3a.
-- [ ] How the user wants to specify species B: same micron-scale arguments as
+- [ ] (For now: `config_overrides` in pixels.) How the user wants to specify species B: same micron-scale arguments as
       `Simulation` (width, max length, ...) plus flex settings, or a full
       `CellConfig`?
 - [x] Cap wall thickness next to the septum: at most `barrier_thickness`, reduced so the

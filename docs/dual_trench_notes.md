@@ -35,17 +35,30 @@ Tracks the problem as understood, decisions made, and assumptions that are
 4. **Sealed test (done).** `tests/test_dual_trench_sealed.py`; see "Sealed septum findings".
     With `septum_permeability = 0`, a test runs N steps and
    asserts no cell's centre ever enters the other species' channel.
-5. **Leaky septum.** The septum stays full-length and solid in the physics.
-   Add `septum_permeability`, the per-frame chance that a cell lying against
-   the septum hops to the mirror position on the other side (x → −x).
-   v1: same chance all along the septum (A2); a hop only if the target space
-   is free (A1). Add a helper that counts, per frame, cells of each species
-   in the wrong channel. Test: p = 0 gives no crossings; a high p gives some.
+5. **Leaky septum (approved design, 2026-12-02; see A7, A8).**
+   - Pressing on the septum is measured each physics step (collision
+     callback on the septum).
+   - Once per frame, a pressing cell starts crossing with chance
+     `permeability` x (its press / a typical press in the same run).
+   - While crossing, the septum ignores that cell (collision filter) and an
+     explicit sideways drive moves it across; `crossing_frames` (default 3)
+     sets the unobstructed duration, so crossings are recorded part-way.
+     Collisions with walls and other cells stay on (replaces A1: crowding
+     decides whether it squeezes in or stalls).
+   - Finishes when fully in the other channel; gives up and slides back
+     after `give_up_frames` (default 10; `None` = can stay stuck).
+   - Daughters born mid-crossing inherit the crossing state.
+   - All in one `SeptumCrossing` object, `SyMBac/physics/septum_crossing.py`.
+   - Counter: per frame and species, `total`, `in_home_channel`,
+     `crossing`, `in_other_channel`.
+   - **5a-1 (done):** `"post_frame"` event in `Simulation(extra_hooks=...)`.
+     **5a-2:** crossing mechanics + counter. **5b:** renderer shows cells
+     over the septum (needs approval: `Renderer` change).
 
 **Future steps (agreed, not scheduled):**
 - Species-specific physical parameters (flexibility, size, growth) for A and B.
 - Permeability that varies along the septum, p(y) (A2).
-- Hops that push into an occupied space instead of failing (A1).
+- Other crossing mechanisms: pole-first growth, motility (A8, Q5).
 - Optional engine cleanup: let `Simulator` accept a list of initial cells,
   each with its own config, as the authors' TODO at
   `physics/simulator.py:72` suggests. Would replace the "seed B in a
@@ -95,6 +108,52 @@ passes during setup, and the first physics step happens in the frame loop.
 - **v1:** a cell is a hop candidate only if it lies against the septum.
 - **Open:** the exact "against" distance threshold (e.g. within one cell radius
   of the septum face).
+
+### A7. Crossings must be visible part-way (user requirement)
+- **Rejected:** an instant hop (cell fully in one channel one frame, fully
+  in the other the next). Cells would never be imaged straddling or on top
+  of the septum, which real crossings over a low PDMS spot presumably are.
+- **Requirement:** a crossing takes time, and cells can be recorded part-way
+  across, overlapping the septum in the 2D image.
+- **Open:** how long a real crossing takes; whether cells pause or get stuck
+  on the barrier; whether a crossing cell squeezes past cells in the target
+  channel. Design under discussion (step 5).
+
+### A8. What drives a septum crossing (mechanism)
+Hypotheses (to check against real data, Q5):
+1. **Pushed sideways (pressure):** growth pressure, crowding and buckling
+   press cells into the septum; at a low spot a cell pressed hard enough
+   slides over. Predicts more crossings where the trench is crowded.
+2. **Grows over, pole-first:** a tilted cell's pole lands on the barrier
+   and its own elongation carries it over; the cell is bent over the
+   barrier part-way. Predicts crossings that start at a cell tip.
+3. **Swims (motility):** motile cells swim over a low spot. Predicts
+   crossings largely independent of crowding. SyMBac has no motility
+   model, so this would need an invented driving force.
+
+**v1 decision (2026-12-02): mechanism 1.** A crossing starts with chance
+per frame = permeability x how hard the cell presses on the septum (contact
+force measured by the physics engine); the septum then stops colliding with
+that one cell (superseded: see prototype finding below; an explicit sideways
+drive moves it). The design keeps "what starts a crossing" separate from "what moves
+the cell" so mechanisms 2 and 3 can be added later.
+**Caveat:** crossing rates then depend on simulated pressure, which SyMBac's
+growth/contact settings were not tuned for; permeability must be calibrated
+against real crossing rates.
+
+**Prototype finding (2026-12-02): existing forces do not carry a cell over.**
+Two-species run, 90 frames, 1 µm septum. Pressing is measurable and common:
+~10–14 cells touch the septum each frame (contact impulses via
+`body.each_arbiter` / `arbiter.total_impulse`). But when the septum was made
+see-through (collision filter) for a pressing cell, it never crossed: the
+mother cell at the closed end, freed for 60 frames, stayed in its channel
+centre and its edge never came within ~7 px of the septum face. Sideways
+forces in the 2D model are small and fluctuating, and the far channel is
+full of cells pushing back; a real crossing is a 3D escape over a low
+barrier that 2D forces cannot reproduce. **Consequence:** mechanism 1 can
+decide *when and where* a crossing starts (pressure-weighted), but the
+movement across needs an explicit, documented sideways drive (a stand-in
+for the 3D climb), with its speed as a parameter (relates to Q1).
 
 ### A5. Species rendering
 - Resolved in part: the species **must** differ physically (see D6).
@@ -228,6 +287,20 @@ config.
   visually unchanged.
 
 ## Open questions for the user
+
+**To answer from real dual-trench data (no access yet; pinned 2026-12-02):**
+- [ ] Q1. How long does a septum crossing take: under one frame, a few
+      frames, minutes?
+- [ ] Q2. Do cells sit on the barrier for a while, or get stuck there?
+- [ ] Q3. When the far channel is crowded, does a crossing cell squeeze in
+      and push others along, or wait / go back?
+- [ ] Q4. Does a cell on top of the PDMS look different (focus,
+      brightness) from one in a channel? Affects rendering.
+- [ ] Q5. What drives a crossing: being pushed sideways (crowding, growth
+      pressure, buckling), growing over the barrier pole-first, or motility?
+      Are the strains motile in the device? (See A8; v1 uses mechanism 1.)
+
+**Other open questions:**
 
 - [ ] Units of the permeability factor (A3).
 - [ ] Whether to approve the small `Simulation` change needed for extra hooks.

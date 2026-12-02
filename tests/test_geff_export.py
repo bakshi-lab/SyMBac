@@ -27,6 +27,7 @@ class _CellStub:
         width=1.0,
         angle=0.0,
         generation=0,
+        species=None,
     ):
         self.mask_label = mask_label
         self.t = t
@@ -36,6 +37,7 @@ class _CellStub:
         self.width = width
         self.angle = angle
         self.generation = generation
+        self.species = species
 
 
 def test_lineage_to_geff_exports_filtered_temporal_graph(monkeypatch):
@@ -75,6 +77,28 @@ def test_lineage_to_geff_exports_filtered_temporal_graph(monkeypatch):
     assert seg_ids == {1, 2}
     assert {attrs["t"] for _, attrs in node_data} == {1}
     assert len(graph.edges()) == 1
+    assert all("species" not in attrs for _, attrs in node_data)  # single population: unchanged
+
+
+def test_lineage_to_geff_exports_species_when_cells_are_labelled(monkeypatch):
+    sim = _SimulationStub(
+        [
+            [
+                _CellStub(mask_label=1, t=0, position=(10, 20), species="A"),
+                _CellStub(mask_label=2, t=0, position=(30, 20), species="B"),
+                _CellStub(mask_label=3, t=0, position=(50, 20)),
+            ]
+        ]
+    )
+    captured = {}
+    monkeypatch.setitem(
+        sys.modules, "geff", types.SimpleNamespace(write=lambda graph, store, **kw: captured.update(graph=graph))
+    )
+
+    Lineage(sim).to_geff("dummy_store", overwrite=True)
+
+    species = {attrs["seg_id"]: attrs["species"] for _, attrs in captured["graph"].nodes(data=True)}
+    assert species == {1: "A", 2: "B", 3: ""}
 
 
 def test_generate_timeseries_training_data_writes_uint16_tiff_masks(tmp_path):

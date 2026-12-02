@@ -159,6 +159,12 @@ class Lineage:
             Zarr format version passed through to ``geff.write``.
         overwrite : bool, optional
             Whether to allow overwriting an existing store.
+
+        Notes
+        -----
+        If any exported cell has a species label (``CellSnapshot.species``),
+        every node gets a ``species`` property, with ``""`` for unlabelled
+        cells. Single-population exports have no ``species`` property.
         """
         try:
             import geff
@@ -208,6 +214,10 @@ class Lineage:
 
         node_lookup = {}
         geff_graph = nx.DiGraph()
+        export_species = any(
+            getattr(self.temporal_lineage_graph.nodes[node].get("cell"), "species", None) is not None
+            for node in selected_nodes
+        )
 
         for geff_node_id, node in enumerate(selected_nodes):
             mask_label, t = node
@@ -246,6 +256,9 @@ class Lineage:
                 angle=float(getattr(cell, "angle", np.nan)),
                 generation=generation,
             )
+            if export_species:
+                species = getattr(cell, "species", None)
+                geff_graph.nodes[geff_node_id]["species"] = "" if species is None else str(species)
             node_lookup[node] = geff_node_id
 
         for source, target in self.temporal_lineage_graph.edges:

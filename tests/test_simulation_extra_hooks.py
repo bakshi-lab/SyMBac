@@ -39,6 +39,7 @@ def _simulation_kwargs(tmp_path):
         ({"after_everything": []}, ValueError),
         ([lambda sim: None], TypeError),
         ({"post_step": [42]}, TypeError),
+        ({"post_frame": [lambda: None]}, ValueError),  # must take the Simulator
     ],
 )
 def test_extra_hooks_are_validated(tmp_path, bad, error):
@@ -73,3 +74,33 @@ def test_extra_hooks_run_after_the_built_in_hooks(tmp_path):
     assert calls["post_init"] == 1
     assert calls["static_shapes_at_init"] > 0  # walls were built before the extra hook ran
     assert calls["post_step"] == (simulation.sim_length + 2) * simulation.substeps
+
+
+def test_post_frame_hooks_run_once_per_frame_after_substeps(tmp_path):
+    step_counts = []
+    kwargs = _simulation_kwargs(tmp_path) | {"sim_length": 3}
+    simulation = Simulation(**kwargs, extra_hooks={"post_frame": [lambda sim: step_counts.append(sim.frame_count)]})
+    simulation.run_simulation(show_window=False)
+
+    n_frames = simulation.sim_length + 2  # two warm-up frames are run but not recorded
+    assert step_counts == [simulation.substeps * (i + 1) for i in range(n_frames)]
+
+
+def test_post_frame_changes_are_in_that_frames_recorded_cells(tmp_path):
+    shifted = []
+
+    def nudge_cells(sim):
+        for cell in sim.cells:
+            for segment in cell.physics_representation.segments:
+                segment.body.position += (0.25, 0.0)
+        shifted.append({cell.group_id: [tuple(s.position) for s in cell.physics_representation.segments]
+                        for cell in sim.cells})
+
+    kwargs = _simulation_kwargs(tmp_path) | {"sim_length": 2}
+    simulation = Simulation(**kwargs, extra_hooks={"post_frame": [nudge_cells]})
+    simulation.run_simulation(show_window=False)
+
+    for t, frame in enumerate(simulation.cell_timeseries):
+        after_hook = shifted[t + 2]  # recorded frame t is run frame t + 2
+        for snap in frame:
+            assert [tuple(p) for p in snap.segment_positions] == after_hook[snap.ID]

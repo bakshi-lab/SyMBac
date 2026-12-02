@@ -196,14 +196,17 @@ class Simulation:
             Angular damping factor applied when projection safety correction is
             needed in ``velocity`` or ``impulse`` modes. Must be in ``[0, 1]``.
         extra_hooks : dict or None, optional
-            Additional hooks for the physics ``Simulator``, keyed by event:
-            ``"post_init"``, ``"pre_cell_grow"``, ``"post_cell_grow"``,
-            ``"post_division"`` or ``"post_step"``. Each value is a list of
-            callables with the signature that event expects (see
-            ``SyMBac.physics.simulator.Simulator``). They run after the
+            Additional hooks, keyed by event. ``"post_init"``,
+            ``"pre_cell_grow"``, ``"post_cell_grow"``, ``"post_division"`` and
+            ``"post_step"`` are passed to the physics ``Simulator`` and take
+            the arguments that event expects (see
+            ``SyMBac.physics.simulator.Simulator``); they run after the
             built-in hooks for the same event, so for example the device walls
-            exist before an extra ``post_init`` hook runs. ``None`` (default)
-            adds nothing.
+            exist before an extra ``post_init`` hook runs. ``"post_frame"``
+            hooks take the ``Simulator`` and run once per output frame (warm-up
+            frames included), after all sub-steps, lysis and Brownian jitter
+            and before the frame's cells are recorded. Each value is a list of
+            callables. ``None`` (default) adds nothing.
         """
         api_name = f"{self.__class__.__name__}.__init__()"
         _require_provided(api_name, "cell_width", cell_width)
@@ -318,7 +321,9 @@ class Simulation:
                     "Regenerate the simulation with the current segment-based engine."
                 )
 
-    _HOOK_EVENTS = ("post_init", "pre_cell_grow", "post_cell_grow", "post_division", "post_step")
+    # Events handled by the physics Simulator, plus "post_frame", run by Simulation itself.
+    _SIMULATOR_HOOK_EVENTS = ("post_init", "pre_cell_grow", "post_cell_grow", "post_division", "post_step")
+    _HOOK_EVENTS = (*_SIMULATOR_HOOK_EVENTS, "post_frame")
 
     @classmethod
     def _validate_extra_hooks(cls, extra_hooks):
@@ -338,6 +343,11 @@ class Simulation:
             hooks = list(hooks)
             if not all(callable(hook) for hook in hooks):
                 raise TypeError(f"Every extra_hooks['{event}'] entry must be callable.")
+            if event == "post_frame":
+                from SyMBac.physics.simulator import Simulator
+
+                for hook in hooks:  # Simulator validates its own events when it registers them.
+                    Simulator._validate_hook_signature(hook, expected_params=1)
             resolved[event] = hooks
         return resolved
 
@@ -762,6 +772,8 @@ class Simulation:
                 project_segments_inside_geometry(sim)
             else:
                 apply_rigid_body_brownian_jitter(sim)
+            for hook in extra["post_frame"]:
+                hook(sim)
 
             # Skip first 2 warmup frames (matching old engine)
             if frame_idx >= 2:

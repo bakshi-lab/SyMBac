@@ -29,3 +29,12 @@ def test_cell_config_defaults_are_constructible():
     assert cfg.ROTARY_LIMIT_JOINT is True
     assert cfg.MAX_BEND_ANGLE is not None
     assert cfg.STIFFNESS is not None
+
+
+def test_cell_config_species_defaults_to_none_and_survives_replace():
+    from dataclasses import replace
+
+    assert CellConfig().SPECIES is None
+    species_b = replace(CellConfig(), SPECIES="B", START_POS=(5.0, 6.0))
+    assert species_b.SPECIES == "B"
+    assert replace(species_b, MAX_BEND_ANGLE=0.05).SPECIES == "B"

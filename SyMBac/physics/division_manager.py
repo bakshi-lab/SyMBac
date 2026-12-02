@@ -12,9 +12,14 @@ class DivisionManager:
         Handles the division of a cell.
         Note that `SyMBac.physics.SimCell` objects control the division manager.
 
+        Every division decision uses the dividing cell's own ``cell.config``, and
+        the daughter inherits that config. This keeps per-cell settings (for
+        example a species' flexibility or division length) across generations.
+
         Args:
             space: The simulation space
-            config: The cell's configuration
+            config: The simulation's initial cell configuration. Kept for
+                reference; division itself reads each cell's own config.
         """
 
         self.space = space
@@ -30,8 +35,8 @@ class DivisionManager:
         split_index = self.get_split_index(cell)
         mother_segments = split_index
         daughter_segments = cell.physics_representation.num_segments - split_index
-        if mother_segments < self.config.MIN_LENGTH_AFTER_DIVISION or \
-                daughter_segments < self.config.MIN_LENGTH_AFTER_DIVISION:
+        if mother_segments < cell.config.MIN_LENGTH_AFTER_DIVISION or \
+                daughter_segments < cell.config.MIN_LENGTH_AFTER_DIVISION:
             return False
 
         if cell.length < cell.max_length: #LENGTH_FIX
@@ -65,7 +70,7 @@ class DivisionManager:
         Updates the septum progress during division.
         This is a placeholder for actual septum formation logic.
         """
-        cell.septum_progress += dt / self.config.SEPTUM_DURATION
+        cell.septum_progress += dt / cell.config.SEPTUM_DURATION
 
 
     def initialise_mother_daughter_septum_segments(self, cell: 'SimCell') -> None:
@@ -73,7 +78,7 @@ class DivisionManager:
         assert cell.physics_representation._mother_septum_segments is None and cell.physics_representation._daughter_septum_segments is None
         cell.physics_representation._mother_septum_segments = []
         cell.physics_representation._daughter_septum_segments = []
-        for i in range(self.config.NUM_SEPTUM_SEGMENTS):
+        for i in range(cell.config.NUM_SEPTUM_SEGMENTS):
             mother_idx = cell.division_site - 1 - i
             daughter_idx = cell.division_site + i
             if mother_idx >= 0 and daughter_idx < cell.physics_representation.num_segments:
@@ -88,7 +93,7 @@ class DivisionManager:
         """
         assert cell.physics_representation._mother_septum_segments is not None and cell.physics_representation._daughter_septum_segments is not None
         septum_segment_count = min(
-            self.config.NUM_SEPTUM_SEGMENTS,
+            cell.config.NUM_SEPTUM_SEGMENTS,
             len(cell.physics_representation._mother_septum_segments),
             len(cell.physics_representation._daughter_septum_segments),
         )
@@ -115,7 +120,7 @@ class DivisionManager:
         assert cell.physics_representation._mother_septum_segments is not None
         assert cell.physics_representation._daughter_septum_segments is not None
         septum_segment_count = min(
-            self.config.NUM_SEPTUM_SEGMENTS,
+            cell.config.NUM_SEPTUM_SEGMENTS,
             len(cell.physics_representation._mother_septum_segments),
             len(cell.physics_representation._daughter_septum_segments),
         )
@@ -134,19 +139,19 @@ class DivisionManager:
         mother_final_len += cell.division_bias
         daughter_length = current_n_segments - mother_final_len
 
-        if mother_final_len < self.config.MIN_LENGTH_AFTER_DIVISION:
-            mother_final_len = self.config.MIN_LENGTH_AFTER_DIVISION
-        elif daughter_length < self.config.MIN_LENGTH_AFTER_DIVISION:
-            mother_final_len = current_n_segments - self.config.MIN_LENGTH_AFTER_DIVISION
+        if mother_final_len < cell.config.MIN_LENGTH_AFTER_DIVISION:
+            mother_final_len = cell.config.MIN_LENGTH_AFTER_DIVISION
+        elif daughter_length < cell.config.MIN_LENGTH_AFTER_DIVISION:
+            mother_final_len = current_n_segments - cell.config.MIN_LENGTH_AFTER_DIVISION
         elif mother_final_len >= current_n_segments:
-            mother_final_len = current_n_segments - self.config.MIN_LENGTH_AFTER_DIVISION
+            mother_final_len = current_n_segments - cell.config.MIN_LENGTH_AFTER_DIVISION
 
         cell.physics_representation._mother_septum_segments = None
         cell.physics_representation._daughter_septum_segments = None
         # --- START of MODIFIED SECTION for color inheritance ---
 
 
-        daughter_cell = SimCell(space=self.space, config=self.config,
+        daughter_cell = SimCell(space=self.space, config=cell.config,
                                 start_pos=cell.physics_representation.segments[mother_final_len].position,
                                 group_id=next_group_id, _from_division=True)
 
@@ -158,24 +163,24 @@ class DivisionManager:
 
         # 1. Assign the daughter's joints
         daughter_cell.physics_representation.pivot_joints = cell.physics_representation.pivot_joints[mother_final_len:]
-        if self.config.ROTARY_LIMIT_JOINT:
+        if cell.config.ROTARY_LIMIT_JOINT:
             daughter_cell.physics_representation.limit_joints = cell.physics_representation.limit_joints[mother_final_len:]
-        if self.config.DAMPED_ROTARY_SPRING:
+        if cell.config.DAMPED_ROTARY_SPRING:
             daughter_cell.physics_representation.spring_joints = cell.physics_representation.spring_joints[mother_final_len:]
 
         # 2. Remove the connecting joints from the physics space
         self.space.remove(cell.physics_representation.pivot_joints[connecting_joint_idx])
-        if self.config.ROTARY_LIMIT_JOINT:
+        if cell.config.ROTARY_LIMIT_JOINT:
             self.space.remove(cell.physics_representation.limit_joints[connecting_joint_idx])
-        if self.config.DAMPED_ROTARY_SPRING:
+        if cell.config.DAMPED_ROTARY_SPRING:
             self.space.remove(cell.physics_representation.spring_joints[connecting_joint_idx])
 
         # 3. Trim the mother's components
         cell.physics_representation.segments = cell.physics_representation.segments[:mother_final_len]
         cell.physics_representation.pivot_joints = cell.physics_representation.pivot_joints[:connecting_joint_idx]
-        if self.config.ROTARY_LIMIT_JOINT:
+        if cell.config.ROTARY_LIMIT_JOINT:
             cell.physics_representation.limit_joints = cell.physics_representation.limit_joints[:connecting_joint_idx]
-        if self.config.DAMPED_ROTARY_SPRING:
+        if cell.config.DAMPED_ROTARY_SPRING:
             cell.physics_representation.spring_joints = cell.physics_representation.spring_joints[:connecting_joint_idx]
 
         cell.physics_representation.invalidate_length_cache()

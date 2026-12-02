@@ -21,6 +21,13 @@ class CellSnapshot:
         Generation counter.
     just_divided : bool
         Whether this cell just divided this frame.
+
+    Attributes
+    ----------
+    species : str or None
+        The cell's species label, copied from ``simcell.config.SPECIES``.
+        ``None`` for single-population simulations and for snapshots saved
+        before species labels existed.
     """
 
     __slots__ = (
@@ -40,6 +47,7 @@ class CellSnapshot:
         'dead',
         'lysis_p',
         'just_divided',
+        'species',
     )
 
     def __init__(
@@ -88,6 +96,14 @@ class CellSnapshot:
         self.dead = dead
         self.lysis_p = lysis_p
         self.just_divided = just_divided
+        self.species = getattr(simcell.config, "SPECIES", None)
+
+    def __setstate__(self, state):
+        # Snapshots pickled before ``species`` existed have no value for it.
+        self.species = None
+        slot_state = state[1] if isinstance(state, tuple) else state
+        for name, value in (slot_state or {}).items():
+            setattr(self, name, value)
 
     def to_segment_dict(self):
         """Return dict suitable for draw_scene_from_segments()."""

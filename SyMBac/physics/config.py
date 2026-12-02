@@ -66,6 +66,11 @@ class CellConfig:
         SIMPLE_LENGTH: If True, cell length is approximated as the number of
             segments times the joint distance. If False, it's calculated
             continuously, which is more accurate but slower.
+        WIDTH_UPPER_LIMIT: Maximum segment radius (half-width). None means no limit.
+        SPECIES: Optional label for the species or strain these settings
+            describe. Daughters inherit their mother's config, so every
+            descendant carries the same label; it is recorded in each
+            ``CellSnapshot``. None for single-population simulations.
     """
     GRANULARITY: int = 8  # Number of segments per cell radius
     SEGMENT_RADIUS: float = 15.0
@@ -100,6 +105,7 @@ class CellConfig:
 
     SIMPLE_LENGTH: bool = True
     WIDTH_UPPER_LIMIT: float | None = None  # Maximum segment radius (half-width). None = no limit.
+    SPECIES: str | None = None  # Species/strain label, inherited by daughters via their config.
 
     def __post_init__(self):
 

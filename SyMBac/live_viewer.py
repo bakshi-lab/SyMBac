@@ -120,6 +120,12 @@ def render_live_frame_image(frame_segments, static_segments, scene_shape, wall_v
     return image
 
 
+def _escape_key(qt_core):
+    """The Escape key code: ``Qt.Key.Key_Escape`` (PyQt6, PySide6) or ``Qt.Key_Escape`` (PyQt5)."""
+    escape = getattr(getattr(qt_core.Qt, "Key", None), "Key_Escape", None)
+    return escape if escape is not None else qt_core.Qt.Key_Escape
+
+
 class LiveSimulationViewer:
     """Minimal pyqtgraph-based live viewer for the simulation preview."""
 
@@ -167,7 +173,7 @@ class LiveSimulationViewer:
             original_close_event(event)
 
         def key_press_event(event):
-            if event.key() == self.QtCore.Qt.Key_Escape:
+            if event.key() == _escape_key(self.QtCore):
                 self.window.close()
                 event.accept()
                 return

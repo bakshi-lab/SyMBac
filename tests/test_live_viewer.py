@@ -74,3 +74,21 @@ def test_cells_are_drawn_with_their_species_value():
     for cell, (_, _, value) in zip(cells, frame_segments):
         x, y = cell.physics_representation.segments[0].position
         assert image[int(round(y)), int(round(x))] == value
+
+
+def test_escape_key_resolves_for_new_and_old_qt_enum_styles():
+    from types import SimpleNamespace
+
+    from SyMBac.live_viewer import _escape_key
+
+    scoped = SimpleNamespace(Qt=SimpleNamespace(Key=SimpleNamespace(Key_Escape="scoped")))  # PyQt6 / PySide6
+    flat = SimpleNamespace(Qt=SimpleNamespace(Key_Escape="flat"))  # PyQt5
+    assert _escape_key(scoped) == "scoped"
+    assert _escape_key(flat) == "flat"
+
+    import pytest
+
+    QtCore = pytest.importorskip("pyqtgraph.Qt").QtCore  # whichever binding is installed
+    key_enum = getattr(QtCore.Qt, "Key", None)
+    expected = getattr(key_enum, "Key_Escape", None) or QtCore.Qt.Key_Escape
+    assert _escape_key(QtCore) == expected

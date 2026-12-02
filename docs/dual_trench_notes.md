@@ -1,6 +1,6 @@
 # Dual-trench design notes
 
-User guide: `docs/dual_trench_guide.md`. Playground: `docs/source/examples/dual_trench_live.py`.
+User guide: `docs/dual_trench_guide.md`. Playground: `docs/source/examples/dual_trench_live.py`. Movie: `docs/source/examples/dual_trench_movie.py`.
 
 Working notes for the dual-trench (two-channel) mother machine feature.
 Tracks the problem as understood, decisions made, and assumptions that are
@@ -214,6 +214,17 @@ for the 3D climb), with its speed as a parameter (relates to Q1).
   barrier (Q2), how far side crowding affects landing (Q3), and the
   midpoint "commit" itself (Q1, Q5).
 
+### A11. Committed crossings time out too (user, 2026-12-02)
+- A committed cell that has not got into the far channel within
+  `give_up_frames` of committing falls back to its own side; parts after a
+  division keep their mother's clock. Replaces A10's indefinite balancing.
+  Did not remove stuck cells (see "Observed: septum too permeable").
+
+### A12. "Over the top" crossings (trial, 2026-12-02)
+- Prototype `OverTheTopCrossing`: cells over the barrier ignore the septum
+  and cells below, perch on top, land where they fit beside them. Did not
+  work in packed trenches (see "Observed: septum too permeable").
+
 ### A5. Species rendering
 - Resolved in part: the species **must** differ physically (see D6).
 - **Open:** whether they should also look different when rendered (e.g.
@@ -344,6 +355,65 @@ config.
   `dual_trench_live.py` colours species A pink and B green with a lookup
   table. Approved change to existing SyMBac code; default grey look is
   visually unchanged.
+
+## Observed: septum too permeable (playground run, 2026-12-02)
+
+Playground defaults (permeability 0.02, push 10x, give_up 10, septum 1 µm,
+species A 1.1 µm wide, B 1.0 µm), live viewer frames 165 and 189 of 302:
+
+![frame 165](images/dual_trench/2026-12-02_too-permeable_frame165.png)
+![frame 189](images/dual_trench/2026-12-02_too-permeable_frame189.png)
+
+- Species B cells get stuck in species A's channel, side by side with the A
+  column and partly inside the septum (a channel is one cell wide), then keep
+  growing and dividing there: a B column "repopulates" A's channel. By frame
+  189 a second B column also sits over the septum on the right.
+- **Cause:** option 3 (A10) lets a committed cell balance on the barrier
+  indefinitely when the far side does not yield. It is see-through to the
+  septum while crossing, so in practice it lives inside the septum, and its
+  daughters inherit the crossing, so the stuck population grows.
+- Lowering `permeability` makes this rarer but does not remove it.
+- **Tried (A11, approved): committed cells also time out** after
+  `give_up_frames` and fall back; daughters share the mother's clock.
+  Playground settings, 200 frames: did not fix it. By the time a cell gives
+  up, its own channel has closed behind it, so falling back stalls too and
+  has no time limit; falling cells divide and pass it on.
+  | Code | permeability | part-way per frame (mean/max) | longest part-way | wrong channel |
+  |---|---|---|---|---|
+  | before | 0.02 | 1.96 / 6 | 32 frames | 0.4% |
+  | A11 | 0.02 | 3.46 / 7 | 44 frames | 0.0% |
+  | A11 | 0.002 | 0.69 / 5 | 31 frames | 0.0% |
+- **Tried and rejected: "settle"** (after falling back also times out, the
+  septum becomes solid to the cell again and pushes it out). Bounded the time
+  part-way (longest ~22 frames) but is violent: the collision correction tore
+  neighbouring cells apart into separate balls for a frame or two.
+- **Root problem:** a straddling cell sits in two packed single-file columns.
+  A sideways push cannot slide a column along the channel to make room
+  (only when level with a gap between two cell ends), so it can move neither
+  way. In 3D the cell would go over the top; 2D has no room for that.
+  Design paused pending real crossing data (Q1-Q6).
+- **Tried (A12): "over the top"** (`OverTheTopCrossing`, prototype): a
+  climbing cell ignores the septum and cells below, perches on the septum,
+  and lands only where a cell of its shape fits beside it (else home after
+  `give_up_frames`, else stays). Playground settings, 200 frames:
+  | permeability | part-way per frame | longest part-way | wrong channel | inherits | overlap, normal cells (max) |
+  |---|---|---|---|---|---|
+  | 0.002 | 3.07 / 7 | 147 frames | 0.0% | 115 | 1.46 radii |
+  | 0.02 | 7.14 / 14 | 47 frames | 7.3% | 372 | 2.08 radii |
+  Worse: in a packed trench the space beside a perched cell rarely opens, so
+  perched cells grow and divide on the barrier, and lie on top of cells
+  below. Same root problem: no room for an extra cell in a packed column.
+  Prototype removed from the code (2026-12-02); this write-up is the record.
+- **Status (2026-12-02):** crossings paused until real data. Playground and
+  movie script default to a sealed septum (`PERMEABILITY = 0`). Two extra
+  questions added to the meeting file: are channels full when crossings
+  happen; does a crossed cell end up in line with the column or alongside.
+- Full screenshots (with terminal) kept locally, untracked:
+  `reference_images/screenshots/`.
+- **Unrelated existing bug seen in the same run:** pressing a key in the live
+  viewer raises `AttributeError: type object 'Qt' has no attribute
+  'Key_Escape'` (`SyMBac/live_viewer.py:170`); with PyQt6 the name is
+  `Qt.Key.Key_Escape`. Only breaks the Esc-to-close shortcut.
 
 ## Reference images (2026-12-02)
 

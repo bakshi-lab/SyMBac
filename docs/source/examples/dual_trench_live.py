@@ -44,7 +44,7 @@ SPECIES_RIGHT = Species("B", cell_width=1.0, cell_max_length=5.0, max_length_std
                         max_bend_angle=0.02, growth_speed=0.8)
 
 # Septum crossings (design notes A8-A10); PERMEABILITY = 0 seals the septum
-PERMEABILITY = 0.02  # chance per frame for a typically pressing cell to try
+PERMEABILITY = 0.0  # sealed for now (crossings paused, see notes); e.g. 0.002 to try them
 PUSH_STRENGTH = 10.0  # how hard a climbing cell can shove, x a typical press
 CROSSING_FRAMES = 3  # frames an unobstructed crossing takes
 GIVE_UP_FRAMES = 10  # frames to get past the septum's middle before falling back

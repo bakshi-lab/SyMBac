@@ -16,7 +16,8 @@ All settings are at the top of that file: device size, both species, and the
 septum crossing settings. The live window shows the left species in pink and
 the right species in green; a crossing summary is printed at the end.
 `docs/source/examples/dual_trench_preview.py` saves still pictures instead
-(no window).
+(no window), and `docs/source/examples/dual_trench_movie.py [OUT.mp4] [FRAMES]`
+renders an MP4 movie with the same settings (needs `ffmpeg`).
 
 ## The pieces
 
@@ -83,7 +84,7 @@ Simulation(
 ```python
 from SyMBac.physics.septum_crossing import SeptumCrossing
 
-crossing = SeptumCrossing(geometry, permeability=0.02, push_strength=10,
+crossing = SeptumCrossing(geometry, permeability=0.002, push_strength=10,
                           crossing_frames=3, give_up_frames=10, seed=0)
 Simulation(..., extra_hooks=crossing.extra_hooks(post_init=[seed_right_channel(...)]))
 ```

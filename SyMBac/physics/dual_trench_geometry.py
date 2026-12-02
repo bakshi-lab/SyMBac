@@ -18,8 +18,19 @@ from SyMBac.physics.microfluidic_geometry import (
     GeometrySpec,
     SegmentPrimitive,
     TrenchGeometrySpec,
-    _add_world_segment,
+    segment_creator,
 )
+
+#: Collision category bit of the septum. A cell whose shapes' filter mask
+#: excludes this bit passes through the septum (see ``septum_crossing``).
+SEPTUM_CATEGORY = 1 << 1
+#: ``pymunk`` collision type of the septum, for collision callbacks.
+SEPTUM_COLLISION_TYPE = 0x5E97
+
+
+def passes_through_septum(body) -> bool:
+    """Whether any shape on ``body`` has the septum masked out of its collisions."""
+    return any(not (shape.filter.mask & SEPTUM_CATEGORY) for shape in getattr(body, "shapes", ()))
 
 
 def _cap_arc(centre_x: float, centre_y: float, inner_radius: float, thickness: float, n_chords: int):
@@ -150,11 +161,18 @@ class DualTrenchGeometrySpec(GeometrySpec):
                 SegmentPrimitive(p1=(0.0, top), p2=(0.0, bottom), thickness=self.septum_thickness / 2.0),
             ]
         )
+        self._septum_index = len(segments) - 1
         return segments
 
     def build(self, space: pymunk.Space, layout: GeometryLayout) -> None:
-        for segment in self.preview_primitives(layout):
-            _add_world_segment(space, segment)
+        """Add the walls to ``space``; the septum gets its own collision category and type."""
+        primitives = self.preview_primitives(layout)
+        for index, primitive in enumerate(primitives):
+            body, shape = segment_creator(primitive.p1, primitive.p2, (0.0, 0.0), primitive.thickness)
+            if index == self._septum_index:
+                shape.filter = pymunk.ShapeFilter(categories=SEPTUM_CATEGORY)
+                shape.collision_type = SEPTUM_COLLISION_TYPE
+            space.add(body, shape)
 
     def preview_primitives(self, layout: GeometryLayout) -> list[SegmentPrimitive]:
         dx_world, dy_world = layout.world_offset
@@ -241,11 +259,19 @@ class DualTrenchGeometrySpec(GeometrySpec):
         return row_start, row_stop, col_start, col_stop
 
     def project_body_inside_bounds(self, body, radius: float, layout: GeometryLayout) -> tuple[bool, bool, bool]:
-        """Clamp a segment body into the channel on its side of the septum."""
+        """Clamp a segment body into the channel on its side of the septum.
+
+        A body that is passing through the septum (:func:`passes_through_septum`)
+        is only kept inside the outer walls, so a crossing is not undone.
+        """
         local_x, local_y = layout.to_local_point((float(body.position[0]), float(body.position[1])))
-        centre = self._channel_centre_for(local_x)
-        min_x = centre - self.inner_half_width + radius
-        max_x = centre + self.inner_half_width - radius
+        if passes_through_septum(body):
+            outer = self.width + self.septum_thickness / 2.0
+            min_x, max_x = -outer + radius, outer - radius
+        else:
+            centre = self._channel_centre_for(local_x)
+            min_x = centre - self.inner_half_width + radius
+            max_x = centre + self.inner_half_width - radius
         clamped_x = min(max(local_x, min_x), max_x)
         clamped_y = max(local_y, 0.25 * radius)
         changed_x = clamped_x != local_x

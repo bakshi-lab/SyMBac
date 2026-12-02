@@ -41,7 +41,9 @@ def seed_right_channel(geometry: DualTrenchGeometrySpec, species: str, config_ov
         Species label for the right-channel population.
     config_overrides : dict or None
         ``CellConfig`` fields that differ for this species, e.g.
-        ``{"MAX_BEND_ANGLE": 0.05}``.
+        ``{"MAX_BEND_ANGLE": 0.05}``, or ``Species(...).config_overrides(...)``
+        to give the species in microns (``SyMBac.physics.species``). A
+        ``"SPECIES"`` entry must equal ``species``.
 
     Returns
     -------
@@ -55,9 +57,10 @@ def seed_right_channel(geometry: DualTrenchGeometrySpec, species: str, config_ov
         ``cell_config_overrides={"SPECIES": ...}``) or uses the same label.
     """
     overrides = dict(config_overrides or {})
-    reserved = {"SPECIES", "START_POS"} & set(overrides)
-    if reserved:
-        raise ValueError(f"config_overrides cannot set {sorted(reserved)}; they are set by this hook.")
+    if overrides.pop("SPECIES", species) != species:
+        raise ValueError("config_overrides['SPECIES'] must match species.")
+    if "START_POS" in overrides:
+        raise ValueError("config_overrides cannot set START_POS; it is set by this hook.")
     # Same layout Simulation builds from the spec (GeometryLayout is deterministic).
     layout = GeometryLayout(geometry)
 

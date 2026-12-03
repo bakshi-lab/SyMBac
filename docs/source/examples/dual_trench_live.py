@@ -1,9 +1,10 @@
 """Dual-trench playground: two species, a leaky septum, SyMBac's live viewer.
 
 Change the settings in the block below and rerun. The left channel holds the
-left species, the right channel the right species; set ``PERMEABILITY = 0``
-for a sealed septum. When the run ends, a summary of septum crossings is
-printed. See ``docs/dual_trench_guide.md`` for what each setting means.
+left species, the right channel the right species. Crossovers use the simple
+centroid model (``CentroidCrossover``); set ``LEAK_FRACTION = 0`` for a sealed
+septum. When the run ends, a crossover summary is printed. See
+``docs/dual_trench_guide.md`` for what each setting means.
 
 Requires pyqtgraph and a Qt binding. Run from the repository root:
 
@@ -22,7 +23,7 @@ from matplotlib.colors import to_rgb
 import SyMBac.live_viewer as live_viewer
 from SyMBac.physics.dual_trench_geometry import DualTrenchGeometrySpec
 from SyMBac.physics.dual_trench_species import seed_right_channel
-from SyMBac.physics.septum_crossing import SeptumCrossing, wrong_channel_counts
+from SyMBac.physics.centroid_crossover import CentroidCrossover, centroid_channel
 from SyMBac.physics.species import Species
 from SyMBac.simulation import Simulation
 
@@ -43,11 +44,9 @@ SPECIES_LEFT = Species("A", cell_width=1.1, cell_max_length=6.65, max_length_std
 SPECIES_RIGHT = Species("B", cell_width=1.0, cell_max_length=5.0, max_length_std=0.3, width_std=0.05,
                         max_bend_angle=0.02, growth_speed=0.8)
 
-# Septum crossings (design notes A8-A10); PERMEABILITY = 0 seals the septum
-PERMEABILITY = 0.0  # sealed for now (crossings paused, see notes); e.g. 0.002 to try them
-PUSH_STRENGTH = 10.0  # how hard a climbing cell can shove, x a typical press
-CROSSING_FRAMES = 3  # frames an unobstructed crossing takes
-GIVE_UP_FRAMES = 10  # frames to get past the septum's middle before falling back
+# Septum crossovers (design notes A13-A15): chance a newborn cell can pass the septum.
+# 0 seals it; keep at or below about 0.2 (higher saturates, see notes).
+LEAK_FRACTION = 0.05
 
 # --- Colours: soft PiYG palette ------------------------------------------------
 
@@ -91,14 +90,7 @@ geometry = DualTrenchGeometrySpec(
     trench_length=TRENCH_LENGTH * scale,
     septum_thickness=SEPTUM_THICKNESS * scale,
 )
-crossing = SeptumCrossing(
-    geometry,
-    permeability=PERMEABILITY,
-    push_strength=PUSH_STRENGTH,
-    crossing_frames=CROSSING_FRAMES,
-    give_up_frames=GIVE_UP_FRAMES,
-    seed=SEED,
-)
+crossover = CentroidCrossover(geometry, leak_fraction=LEAK_FRACTION, seed=SEED)
 sim = Simulation(
     trench_length=TRENCH_LENGTH,  # required, but the custom geometry sets the shape
     trench_width=CHANNEL_WIDTH,
@@ -115,7 +107,7 @@ sim = Simulation(
     save_dir=tempfile.mkdtemp(prefix="dual_trench_"),
     geometry=geometry,
     cell_config_overrides=SPECIES_LEFT.config_overrides(PIX_MIC_CONV, RESIZE),
-    extra_hooks=crossing.extra_hooks(
+    extra_hooks=crossover.extra_hooks(
         post_init=[
             seed_right_channel(
                 geometry,
@@ -128,12 +120,14 @@ sim = Simulation(
 sim.run_simulation(show_window=SHOW_WINDOW)
 
 # --- Summary -------------------------------------------------------------------
-events = pd.DataFrame(crossing.events)
-counts = wrong_channel_counts(sim.cell_timeseries, geometry)
+HOME = {SPECIES_LEFT.name: "left", SPECIES_RIGHT.name: "right"}
+rows = [(snap.species, centroid_channel(snap, geometry) != HOME[snap.species])
+        for frame in sim.cell_timeseries for snap in frame]
+cells = pd.DataFrame(rows, columns=["species", "wrong_channel"])
+events = pd.DataFrame(crossover.events)
 print(f"\nRecorded {len(sim.cell_timeseries)} frames; saved to {sim.save_dir}")
-print("Crossing events:", events.kind.value_counts().to_dict() if len(events) else "none")
-totals = counts.groupby("species")[["total", "in_home_channel", "crossing", "in_other_channel"]].sum()
-print("\nCell-frames per species (summed over all frames):")
-print(totals.to_string())
-print("\nLast frame:")
-print(counts[counts.frame == counts.frame.max()].drop(columns="frame").to_string(index=False))
+print(f"Crossovers: {len(events)} ({crossover.crossover_rate:.4f} per cell per frame)")
+if len(events):
+    print(events.groupby(["species", "from_channel", "to_channel"]).size().to_string())
+print("\nFraction of cell-frames in the wrong channel (centroid):")
+print(cells.groupby("species").wrong_channel.agg(["sum", "count", "mean"]).to_string())

@@ -1,7 +1,7 @@
 """Render a dual-trench simulation to an MP4 movie (and a PNG still of the last frame).
 
-Same settings block as ``dual_trench_live.py``: two species in microns, a
-sealed septum by default. Cells are drawn as the live viewer draws them, in
+Same settings block as ``dual_trench_live.py``: two species in microns and
+centroid-model crossovers (``LEAK_FRACTION``; 0 seals the septum). Cells are drawn as the live viewer draws them, in
 the soft PiYG palette, with a frame counter and a species legend. Requires
 ``ffmpeg`` on the PATH. Run from the repository root:
 
@@ -21,7 +21,7 @@ from SyMBac.live_viewer import WALL_VALUE, render_live_frame_image, species_valu
 from SyMBac.physics.dual_trench_geometry import DualTrenchGeometrySpec
 from SyMBac.physics.dual_trench_species import seed_right_channel
 from SyMBac.physics.microfluidic_geometry import GeometryLayout
-from SyMBac.physics.septum_crossing import SeptumCrossing
+from SyMBac.physics.centroid_crossover import CentroidCrossover
 from SyMBac.physics.species import Species
 from SyMBac.simulation import Simulation
 
@@ -38,7 +38,7 @@ SPECIES_LEFT = Species("A", cell_width=1.1, cell_max_length=6.65, max_length_std
                        max_bend_angle=0.005)
 SPECIES_RIGHT = Species("B", cell_width=1.0, cell_max_length=5.0, max_length_std=0.3, width_std=0.05,
                         max_bend_angle=0.02, growth_speed=0.8)
-PERMEABILITY = 0.0  # sealed; crossings are paused (see docs/dual_trench_notes.md)
+LEAK_FRACTION = 0.05  # chance a newborn cell can pass the septum; 0 seals it (notes A13-A15)
 
 COLOURS = {"background": "#F7F7F6", "walls": "#D1D1D6", "text": "#555555",
            SPECIES_LEFT.name: "#e897c4", SPECIES_RIGHT.name: "#9acd61"}
@@ -52,7 +52,7 @@ scale = RESIZE / PIX_MIC_CONV
 geometry = DualTrenchGeometrySpec(
     width=CHANNEL_WIDTH * scale, trench_length=TRENCH_LENGTH * scale, septum_thickness=SEPTUM_THICKNESS * scale
 )
-crossing = SeptumCrossing(geometry, permeability=PERMEABILITY, seed=SEED)
+crossover = CentroidCrossover(geometry, leak_fraction=LEAK_FRACTION, seed=SEED)
 sim = Simulation(
     trench_length=TRENCH_LENGTH, trench_width=CHANNEL_WIDTH,
     cell_width=SPECIES_LEFT.cell_width, cell_max_length=SPECIES_LEFT.cell_max_length,
@@ -60,7 +60,7 @@ sim = Simulation(
     sim_length=FRAMES, pix_mic_conv=PIX_MIC_CONV, resize_amount=RESIZE, gravity=0, phys_iters=15, lysis_p=0.0,
     save_dir=tempfile.mkdtemp(prefix="dual_trench_movie_"), geometry=geometry,
     cell_config_overrides=SPECIES_LEFT.config_overrides(PIX_MIC_CONV, RESIZE),
-    extra_hooks=crossing.extra_hooks(post_init=[seed_right_channel(
+    extra_hooks=crossover.extra_hooks(post_init=[seed_right_channel(
         geometry, species=SPECIES_RIGHT.name, config_overrides=SPECIES_RIGHT.config_overrides(PIX_MIC_CONV, RESIZE))]),
 )
 sim.run_simulation(show_window=False)
@@ -116,3 +116,4 @@ if ffmpeg.wait() != 0:
 frame.save(OUT.with_suffix(".png"))
 print(f"Saved {OUT} ({len(sim.cell_timeseries)} frames, {len(sim.cell_timeseries) / FPS:.0f} s at {FPS} fps) "
       f"and {OUT.with_suffix('.png')}")
+print(f"Crossovers: {len(crossover.events)} ({crossover.crossover_rate:.4f} per cell per frame)")

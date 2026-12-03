@@ -1,8 +1,7 @@
 # Dual-trench simulations: user guide
 
 Two mother-machine channels side by side, separated by a PDMS septum, each
-seeded with its own species. Cells can slip over the septum at a tunable rate
-and are recorded part-way across. Design decisions and open questions are in
+seeded with its own species. Cells can cross the septum at a tunable rate. Design decisions and open questions are in
 `docs/dual_trench_notes.md` (referred to below as A1, Q1, ...).
 
 ## Quick start
@@ -13,8 +12,8 @@ python docs/source/examples/dual_trench_live.py        # 300 frames; add a numbe
 ```
 
 All settings are at the top of that file: device size, both species, and the
-septum crossing settings. The live window shows the left species in pink and
-the right species in green; a crossing summary is printed at the end.
+septum leak fraction. The live window shows the left species in pink and the
+right species in green; a crossover summary is printed at the end.
 `docs/source/examples/dual_trench_preview.py` saves still pictures instead
 (no window), and `docs/source/examples/dual_trench_movie.py [OUT.mp4] [FRAMES]`
 renders an MP4 movie with the same settings (needs `ffmpeg`).
@@ -79,35 +78,41 @@ Simulation(
 )
 ```
 
-### 4. Septum crossings: `SeptumCrossing`
+### 4. Septum crossovers: `CentroidCrossover`
 
 ```python
-from SyMBac.physics.septum_crossing import SeptumCrossing
+from SyMBac.physics.centroid_crossover import CentroidCrossover
 
-crossing = SeptumCrossing(geometry, permeability=0.002, push_strength=10,
-                          crossing_frames=3, give_up_frames=10, seed=0)
-Simulation(..., extra_hooks=crossing.extra_hooks(post_init=[seed_right_channel(...)]))
+crossover = CentroidCrossover(geometry, leak_fraction=0.05, seed=0)
+Simulation(..., extra_hooks=crossover.extra_hooks(post_init=[seed_right_channel(...)]))
 ```
 
-How it works (A8–A10):
+A simple model for training images: crossovers happen at a tunable rate, but
+how a cell crosses is not meant to be realistic (A13–A15).
 
-1. Cells pressing on the septum try to climb it: chance per frame =
-   `permeability` x (their press / a typical press). Cells not touching it never try.
-2. A climbing cell passes through the septum and is pushed sideways, at most
-   `push_strength` x a typical press; unobstructed it takes `crossing_frames`.
-3. Once its centre is past the septum's middle it is committed and drops to
-   the far side. Not past it within `give_up_frames`, it falls back.
-4. A committed cell whose far side does not yield balances on the barrier
-   until space opens. Every frame is recorded, so cells appear part-way across.
+1. Each newborn cell is **leaky** with chance `leak_fraction`. The two seed
+   cells roll once, and both parts of every division roll again. The septum
+   does not collide with a leaky cell, but nothing pushes it: it crosses only
+   when crowding shoves it sideways.
+2. **Centroid check**: once a leaky cell's centre (the mean of its segment
+   centres) is past the septum's midline, it turns solid again as soon as it
+   is wholly on one side.
+3. A **crossover** is counted when a cell settles on the other side from where
+   it last settled, so a wobble across the midline counts once.
 
-| Setting | Effect of raising it |
-|---|---|
-| `permeability` | More attempts (`0` = sealed) |
-| `push_strength` | More attempts succeed; more squeezing between cells |
-| `crossing_frames` | Slower crossings, more frames part-way |
-| `give_up_frames` | Climbers persist longer before falling back (`None` = never) |
+| `leak_fraction` | Crossovers per cell per frame | Cells in the wrong channel |
+|---|---|---|
+| 0 | 0 (sealed) | 0% |
+| 0.05 | ~0.005 | ~5% |
+| 0.2 | ~0.018 | ~13% |
 
-All are placeholders until real crossing data is available (Q1–Q6).
+These numbers come from one 200-frame run (see the notes). Above about 0.2
+the model saturates and cells pile up on the barrier.
+
+**Pinned:** `SyMBac.physics.septum_crossing.SeptumCrossing` is an earlier,
+pressure-driven climbing model. It is kept unchanged but no longer used by
+the examples, because in packed channels crossing cells get stuck on the
+septum (see "Observed: septum too permeable" in the notes).
 
 ### 5. Custom hooks: `Simulation(extra_hooks=...)`
 
@@ -119,20 +124,22 @@ recorded). Your hooks run after SyMBac's own for the same event.
 ## Analysing a run
 
 ```python
-from SyMBac.physics.septum_crossing import wrong_channel_counts, classify_channel
+from SyMBac.physics.centroid_crossover import centroid_channel
 import pandas as pd
 
-counts = wrong_channel_counts(sim.cell_timeseries, geometry)   # per frame and species
-events = pd.DataFrame(crossing.events)                         # start/commit/give_up/finish/...
+events = pd.DataFrame(crossover.events)    # frame, cell_id, species, from_channel, to_channel, y
+crossover.crossover_rate                   # crossovers per cell per frame
+centroid_channel(snapshot, geometry)       # "left" or "right", for any recorded cell
 ```
 
-- `counts` columns: `frame`, `species`, `total`, `in_home_channel`,
-  `crossing` (part-way), `in_other_channel`. Home channels are where each
-  species starts.
-- Every recorded cell (`CellSnapshot`) has `.species`.
-  `classify_channel(snapshot, geometry)` says `"left"`, `"right"` or `"crossing"`.
-- `crossing.events[...].frame` is the `Simulation` frame index; the recorded
+- Every recorded cell (`CellSnapshot`) has `.species`, so the fraction of
+  cells in the wrong channel is a count over `sim.cell_timeseries` (the
+  playground prints it).
+- `crossover.events[...].frame` is the `Simulation` frame index; the recorded
   frame is `frame - 2` (the first two frames are warm-up).
+- `SyMBac.physics.septum_crossing` also has `classify_channel` and
+  `wrong_channel_counts`, which add a third "crossing" class for cells
+  part-way over the septum.
 - SyMBac's lineage table includes `species`, and the GEFF export adds a
   `species` property when cells are labelled.
 
@@ -141,7 +148,7 @@ events = pd.DataFrame(crossing.events)                         # start/commit/gi
 - Geometry in pixels, `Species` in microns (see above).
 - The left species is set twice: `Simulation`'s micron arguments and
   `cell_config_overrides`. Keep them the same numbers.
-- Fix `np.random.seed(...)` and `SeptumCrossing(seed=...)` for repeatable runs.
+- Fix `np.random.seed(...)` and `CentroidCrossover(seed=...)` for repeatable runs.
 - The full test suite takes about a minute; `pytest tests -q -k "not leaky and not sealed"`
   skips the long simulation tests.
 
@@ -151,5 +158,6 @@ events = pd.DataFrame(crossing.events)                         # start/commit/gi
   currently erases cell pixels outside the fluid, so synthetic microscope
   images cut off cells on the septum. The live viewer and preview script show
   them correctly. On hold until real images are available (Q4).
-- Crossing rates, septum size and strain settings need real data (Q1–Q6;
-  meeting questions in `docs/dual_trench_notes.md`).
+- Crossover rates, septum size and strain settings need real data (Q1–Q7;
+  meeting questions in `docs/dual_trench_notes.md`). Q7: match on crossover
+  events, or on the fraction of cells in the wrong channel?

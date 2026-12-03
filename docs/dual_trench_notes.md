@@ -356,6 +356,29 @@ config.
   table. Approved change to existing SyMBac code; default grey look is
   visually unchanged.
 
+## PI feedback (2026-12-02, after the example movie)
+
+- Two routes: (1) remake the device with a taller barrier so there is no
+  crossover (height is diffraction-limited, so raise it by widening the gap
+  between the trenches; slow but worth doing eventually); (2) allow some
+  crossover in the simulation, so existing data and devices can be used.
+- Crossing dynamics need not be accurate: the goal is representative
+  training images for **snapshot segmentation**. Detect crossover events
+  with a centroid check across the barrier, and match their frequency in the
+  training set to the data.
+- **Septum too thick:** in the movie the two lineages sit too far apart
+  compared with real images. Reduce septum width to match the data.
+- Also simulate **without the barrier** (a wider chamber with two lineages
+  side by side) and combine training data from both kinds of simulation in
+  appropriate proportions. A thinner septum makes the two look alike.
+- **Decided (2026-12-03):**
+  - Real-world matching (septum thickness, rates from Erez's data) waits until later.
+  - **Pinned:** the realistic crossing physics (`SeptumCrossing`). It stays in
+    the code unchanged, with no further work for now.
+  - **Next:** a simple centroid crossover model for the dual trench.
+  - **Open chamber deferred:** two lineages side by side with no septum
+    belongs to the future family-machine model, not the dual trench.
+
 ## Observed: septum too permeable (playground run, 2026-12-02)
 
 Playground defaults (permeability 0.02, push 10x, give_up 10, septum 1 µm,

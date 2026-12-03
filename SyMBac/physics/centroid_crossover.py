@@ -14,15 +14,21 @@ Model
    With chance ``leak_fraction`` the septum does not collide with the cell
    (a collision filter). Walls and other cells still collide with it, and
    nothing pushes it. It crosses only if its neighbours shove it sideways.
-2. **Centroid check.** Once per frame, each cell's side is the side of the
-   septum's midline (local x = 0) where its centroid (the mean of its segment
-   centres) lies. A change of side is a crossover, and it is logged in
-   :attr:`CentroidCrossover.events`.
-3. **Settling.** A crossed cell becomes solid to the septum again, so it stays
-   in its new channel. The same happens to a non-leaky cell after it divides.
-   The change only happens once all of the cell's segment centres are on one
-   side of the midline. Otherwise the septum would push the cell's two ends
-   in opposite directions. Until then the cell stays leaky.
+2. **Centroid check.** Once per frame, each leaky cell is checked for which
+   side of the septum's midline (local x = 0) its centroid (the mean of its
+   segment centres) lies on. Once the centroid is past the midline, the cell
+   starts settling.
+3. **Settling.** A settling cell becomes solid to the septum again, so it
+   stays where it is. The same happens to a leaky cell after it divides and
+   rolls solid. The change only happens once all of the cell's segment
+   centres are on one side of the midline. Otherwise the septum would push
+   the cell's two ends in opposite directions. Until then the cell stays
+   leaky.
+4. **Counting.** A crossover is logged in :attr:`CentroidCrossover.events`
+   when a cell settles on the other side from where it last settled. A
+   daughter starts with its mother's side. A cell whose centroid wobbles
+   across the midline therefore counts once, and a cell that goes back does
+   not count.
 
 Example
 -------
@@ -49,7 +55,7 @@ from SyMBac.physics.microfluidic_geometry import GeometryLayout
 
 @dataclass(frozen=True)
 class CrossoverEvent:
-    """A cell whose centroid changed side of the septum.
+    """A cell that settled on the other side of the septum from where it last settled.
 
     Attributes
     ----------
@@ -141,7 +147,7 @@ class CentroidCrossover:
         self._rng = np.random.default_rng(self.seed)
         self._leaky: set[int] = set()  # cells passing through the septum
         self._settling: set[int] = set()  # leaky cells waiting to become solid
-        self._side: dict[int, str] = {}  # last centroid side of each cell
+        self._side: dict[int, str] = {}  # side each cell last settled on
         self._frame = 0
 
     def _setup(self, sim) -> None:
@@ -173,22 +179,18 @@ class CentroidCrossover:
             self._roll(part)
 
     def _on_frame(self, sim) -> None:
-        """post_frame: centroid check, then settle cells that may become solid."""
+        """post_frame: centroid check; settle (and count) cells that are on one side."""
         live = {cell.group_id: cell for cell in sim.cells}
         for gone in set(self._side) - set(live):  # left the trench or lysed
             self._side.pop(gone)
             self._leaky.discard(gone)
             self._settling.discard(gone)
         for cell_id, cell in live.items():
-            side = self._centroid_side(cell)
-            before = self._side.setdefault(cell_id, side)
-            if side != before:
-                self._side[cell_id] = side
-                self._log(cell, before, side)
-                if cell_id in self._leaky:
-                    self._settling.add(cell_id)
+            home = self._side.setdefault(cell_id, self._centroid_side(cell))
+            if cell_id in self._leaky and self._centroid_side(cell) != home:
+                self._settling.add(cell_id)
             if cell_id in self._settling and self._on_one_side(cell):
-                self._set_leaky(cell, False)
+                self._settle(cell)
         self.cell_frames += len(live)
         self._frame += 1
 
@@ -202,7 +204,15 @@ class CentroidCrossover:
         elif cell.group_id in self._leaky:
             self._settling.add(cell.group_id)  # turns solid once it is on one side
             if self._on_one_side(cell):
-                self._set_leaky(cell, False)
+                self._settle(cell)
+
+    def _settle(self, cell) -> None:
+        """Make a cell that is on one side of the midline solid; log it if that side is new."""
+        self._set_leaky(cell, False)
+        side, before = self._centroid_side(cell), self._side.get(cell.group_id)
+        if before is not None and side != before:
+            self._log(cell, before, side)
+        self._side[cell.group_id] = side
 
     def _set_leaky(self, cell, leaky: bool) -> None:
         group = cell.group_id

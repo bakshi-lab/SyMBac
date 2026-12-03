@@ -379,6 +379,52 @@ config.
   - **Open chamber deferred:** two lineages side by side with no septum
     belongs to the future family-machine model, not the dual trench.
 
+## Centroid crossover model (step 6a, 2026-12-03)
+
+`SyMBac/physics/centroid_crossover.py`, `CentroidCrossover(geometry, leak_fraction, seed)`.
+It is the simple model for training data. `SeptumCrossing` is pinned and unchanged.
+
+- **A13 Leaky cells.** Each newborn cell (the seed cells, and both parts of
+  every division) is leaky with chance `leak_fraction`: the septum does not
+  collide with it. Nothing pushes it; it crosses only when crowding shoves it
+  sideways. Daughters roll again rather than inherit (Q-a, approved).
+- **A14 Settling.** Once a leaky cell's centroid has passed the midline, or
+  once it divides and rolls solid, it becomes solid to the septum again. This
+  only happens when all of its segment centres are on one side of the midline,
+  so the septum never pulls a cell's two ends apart. A leaky mother's daughter
+  starts leaky, because division would otherwise make it solid in the middle
+  of the septum.
+- **A15 Counting.** A crossover is counted when a cell settles on the other
+  side from where it last settled. A daughter starts with its mother's side.
+  The first version counted every centroid flip: one cell wobbling across
+  the midline logged up to 7 events, so that version was replaced.
+- **Rate**: `crossover_rate` = crossovers / (cells summed over frames,
+  warm-up included). `centroid_channel(snapshot, geometry)` tells which
+  channel a recorded cell is in.
+
+Trial (playground species, septum 1 µm, resize 1, 200 frames, seed 0):
+
+| leak_fraction | crossovers | per cell per frame | cell-frames on wrong side (centroid) | straddling cell-frames |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 0% | 0 |
+| 0.02 | 3 | 0.0019 | 3.7% | 19 |
+| 0.05 | 8 | 0.0050 | 4.7% | 45 |
+| 0.1 | 17 | 0.0101 | 7.2% | 81 |
+| 0.2 | 32 | 0.0177 | 12.8% | 165 |
+| 0.5 | 54 | 0.0256 | 18.3% | 341 |
+| 1.0 | 42 | 0.0180 | 20.1% | 468 |
+
+- Up to about 0.2, the rate is roughly proportional to `leak_fraction`
+  (about 0.09 x leak). Higher values saturate: the channels behave like one
+  wide chamber, and many cells sit over the septum. Use `leak_fraction` ≤ 0.2.
+- Up to 0.05, the stills look clean. At 0.2, cells pile up over the barrier.
+- Wrong-side cell-frames are much higher than the crossover rate, because a
+  cell that crosses stays in the other channel (and its daughters too)
+  until it is flushed out. **Which of the two to match to the data
+  (crossover events, or the fraction of cells in the wrong channel) is open:
+  Q7.**
+- One run per setting, a single seed: these are rough numbers.
+
 ## Observed: septum too permeable (playground run, 2026-12-02)
 
 Playground defaults (permeability 0.02, push 10x, give_up 10, septum 1 µm,
@@ -512,3 +558,6 @@ Meeting copy: Google Drive, `3body/meetings/2026-12-03_dual-trench-questions-ere
 - [ ] Test environment: no local env runs the full suite (`relation` lacks
       `pymunk` and has a broken `napari`; `3body` lacks `pytest`). Set one up
       (e.g. install pixi and use `pixi.toml`).
+- [ ] **Q7** Match the training data on crossover events per cell per frame, or on
+      the fraction of cells in the wrong channel (centroid)? The latter is what
+      a single snapshot shows.

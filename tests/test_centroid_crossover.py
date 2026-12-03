@@ -126,6 +126,33 @@ def test_a_straddling_cell_stays_leaky_until_it_is_on_one_side():
     assert _is_leaky(cell)
 
 
+def test_a_wobble_across_the_midline_counts_once_and_going_back_does_not_count():
+    sim, crossover, layout = _single_cell_sim(_geometry(), leak_fraction=1.0)
+    cell = sim.cells[0]
+    segments = cell.physics_representation.segments
+    ys = [layout.to_local_points([tuple(s.position)])[0, 1] for s in segments]
+
+    def place(xs):
+        for segment, x, y in zip(segments, xs, ys):
+            segment.body.position = layout.to_world_point((x, y))
+        crossover._on_frame(sim)
+
+    straddle = np.linspace(-1.0, 3.0, len(segments))  # centroid just right of the midline
+    for xs in (straddle, -straddle, straddle):  # wobbles back and forth
+        place(xs)
+    assert crossover.events == [] and _is_leaky(cell)
+    place(np.full(len(segments), 10.0))  # now wholly on the right
+    assert [(e.from_channel, e.to_channel) for e in crossover.events] == [("left", "right")]
+    assert not _is_leaky(cell)
+
+    sim, crossover, layout = _single_cell_sim(_geometry(), leak_fraction=1.0)
+    cell = sim.cells[0]
+    segments = cell.physics_representation.segments
+    place(straddle)  # starts settling
+    place(np.full(len(segments), -10.0))  # but settles back home
+    assert crossover.events == [] and not _is_leaky(cell)
+
+
 def test_new_segments_get_the_leaky_filter():
     sim, crossover, _ = _single_cell_sim(_geometry(), leak_fraction=1.0)
     segment = sim.cells[0].physics_representation.segments[0]

@@ -33,6 +33,9 @@ from SyMBac.PSF import Camera, PSF_generator
 from SyMBac.renderer import Renderer
 from SyMBac.simulation import Simulation
 
+plt.rcParams["font.family"] = "sans-serif"
+plt.rcParams["font.sans-serif"] = ["Nimbus Sans", "Helvetica", "Arial", "Liberation Sans", "DejaVu Sans"]  # Helvetica-like
+
 # --- Settings ------------------------------------------------------------------
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "dual_trench_render.png")
 FRAMES = int(sys.argv[2]) if len(sys.argv) > 2 else 300

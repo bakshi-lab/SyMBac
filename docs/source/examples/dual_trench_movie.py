@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
+from matplotlib import font_manager
 from matplotlib.colors import to_rgb
 from PIL import Image, ImageDraw, ImageFont
 
@@ -79,7 +80,9 @@ for species in (SPECIES_LEFT, SPECIES_RIGHT):
 width = int(round(shape[1] * ZOOM)) // 2 * 2  # H.264 needs even dimensions
 height = int(round(shape[0] * ZOOM)) // 2 * 2
 legend_height = 40
-font = ImageFont.load_default(size=16)
+HELVETICA_LIKE = ["Nimbus Sans", "Helvetica", "Arial", "Liberation Sans", "DejaVu Sans"]
+FONT_FILE = font_manager.findfont(font_manager.FontProperties(family=HELVETICA_LIKE))
+font = ImageFont.truetype(FONT_FILE, 16)
 
 
 def draw(frame_index, snapshots):

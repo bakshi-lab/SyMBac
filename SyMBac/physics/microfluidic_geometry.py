@@ -189,6 +189,15 @@ class GeometrySpec:
         """
         raise NotImplementedError
 
+    def cell_region_mask(self, layout: GeometryLayout, shape: tuple[int, int], offset: float = 0.0) -> np.ndarray:
+        """Boolean raster of where cells may appear in rendered images (same pixel convention).
+
+        The renderer clips cell pixels and labels to this region. By default it is
+        :meth:`interior_mask`: cells cannot be inside walls. Geometries where cells can sit
+        on a structure (e.g. over a dual-trench septum) widen it.
+        """
+        return self.interior_mask(layout, shape, offset)
+
     def scene_window(self, layout: GeometryLayout, offset: float = 0.0) -> tuple[int, int, int, int]:
         """``(row_start, row_stop, col_start, col_stop)`` of the device region in scene pixels.
 

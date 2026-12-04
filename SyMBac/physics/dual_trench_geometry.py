@@ -249,6 +249,23 @@ class DualTrenchGeometrySpec(GeometrySpec):
             mask |= (np.abs(rel_x) <= r) & (grid_y >= cap_floor) & (grid_y <= self.open_end_y)
         return mask
 
+    def cell_region_mask(self, layout: GeometryLayout, shape: tuple[int, int], offset: float = 0.0) -> np.ndarray:
+        """Both channels plus the septum: cells crossing over the septum are rendered whole.
+
+        The septum strip runs from the start of the straight walls (local y = width / 2)
+        to the open end. The device itself is still drawn from :meth:`interior_mask`, so
+        the septum keeps its PDMS appearance underneath the cell.
+        """
+        rows = np.arange(int(shape[0]), dtype=np.float64)
+        cols = np.arange(int(shape[1]), dtype=np.float64)
+        local_y = rows - float(offset) - layout.world_offset[1]
+        local_x = cols - float(offset) - layout.world_offset[0]
+        grid_x, grid_y = np.meshgrid(local_x, local_y)
+        septum = (np.abs(grid_x) <= self.septum_thickness / 2.0) & (grid_y >= self.inner_half_width) & (
+            grid_y <= self.open_end_y
+        )
+        return self.interior_mask(layout, shape, offset) | septum
+
     def scene_window(self, layout: GeometryLayout, offset: float = 0.0) -> tuple[int, int, int, int]:
         """Rows from the closed-end apexes to the wall ends; columns across both outer walls."""
         apex_world_y = layout.world_offset[1]

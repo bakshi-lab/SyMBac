@@ -925,6 +925,9 @@ class Renderer:
             geometry_spec, geometry_layout = self.simulation.ensure_geometry_layout()
             offset = self.simulation.offset
             interior = geometry_spec.interior_mask(geometry_layout, scene.shape, offset)
+            # Where cells may be drawn: the interior, unless the geometry lets cells sit on a
+            # structure (e.g. over a dual-trench septum), in which case they are kept whole there.
+            cell_region = geometry_spec.cell_region_mask(geometry_layout, scene.shape, offset)
             row_start, row_stop, col_start, col_stop = geometry_spec.scene_window(geometry_layout, offset)
             row_start = max(0, row_start)
             col_start = max(0, col_start)
@@ -950,10 +953,10 @@ class Renderer:
             if "fluo" in self.PSF.mode.lower():
                 pass
             else:
-                test_scene = np.where(no_cells != media_multiplier, test_scene, media_multiplier)
+                test_scene = np.where(cell_region, test_scene, media_multiplier)
             test_scene = test_scene[row_start:row_stop, col_start:col_stop]
 
-            mask = np.where(no_cells != media_multiplier, mask, 0)
+            mask = np.where(cell_region | (no_cells != media_multiplier), mask, 0)
             mask_resized = mask[row_start:row_stop, col_start:col_stop]
 
             no_cells = no_cells[row_start:row_stop, col_start:col_stop]

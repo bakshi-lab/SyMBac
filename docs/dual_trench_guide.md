@@ -88,26 +88,32 @@ Simulation(..., extra_hooks=crossover.extra_hooks(post_init=[seed_right_channel(
 ```
 
 A simple model for training images: crossovers happen at a tunable rate, but
-how a cell crosses is not meant to be realistic (A13–A15).
+how a cell crosses is not meant to be realistic (A13–A15). In the real device
+the septum is a ramp between two quarter-pipe channels, and cells hop over
+only into free space, for example after phage lysis empties the neighbouring
+channel.
 
-1. Each newborn cell is **leaky** with chance `leak_fraction`. The two seed
-   cells roll once, and both parts of every division roll again. The septum
-   does not collide with a leaky cell, but nothing pushes it: it crosses only
-   when crowding shoves it sideways.
-2. **Centroid check**: once a leaky cell's centre (the mean of its segment
-   centres) is past the septum's midline, it turns solid again as soon as it
-   is wholly on one side.
-3. A **crossover** is counted when a cell settles on the other side from where
-   it last settled, so a wobble across the midline counts once.
+1. Each newborn cell is **able to cross** with chance `leak_fraction`. The
+   two seed cells roll once, and both parts of every division roll again.
+2. **Occupancy gate**: once per frame, an able cell is let through the septum
+   only while the far channel beside it is empty (no part of another cell
+   past the midline within its length plus one cell width either end). The
+   septum then does not collide with it, but nothing pushes it: it crosses
+   only when crowding shoves it sideways. A cell part-way across stays let
+   through.
+3. **Centroid check**: once a cell is wholly on the far side of the midline,
+   it turns solid to the septum again and stays there. A crossover is
+   counted when a cell settles on the other side from where it last settled,
+   so a wobble across the midline counts once.
 
-| `leak_fraction` | Crossovers per cell per frame | Cells in the wrong channel |
-|---|---|---|
-| 0 | 0 (sealed) | 0% |
-| 0.05 | ~0.005 | ~5% |
-| 0.2 | ~0.018 | ~13% |
+Packed channels leave no free space, so **crossovers need gaps**. Turn on
+lysis (`Simulation(lysis_p=...)`) to open them. In one 200-frame run:
 
-These numbers come from one 200-frame run (see the notes). Above about 0.2
-the model saturates and cells pile up on the barrier.
+| `leak_fraction` | `lysis_p` | Crossovers | Cells in the wrong channel |
+|---|---|---|---|
+| any | 0 | 0 | 0% |
+| 0.2 | 0.005 | 0 | 0% |
+| 1.0 | 0.005 | 5 | ~35% (crossers took over the emptied channel) |
 
 **Pinned:** `SyMBac.physics.septum_crossing.SeptumCrossing` is an earlier,
 pressure-driven climbing model. It is kept unchanged but no longer used by
@@ -154,10 +160,10 @@ centroid_channel(snapshot, geometry)       # "left" or "right", for any recorded
 
 ## Not done yet
 
-- **Rendering cells over the septum** (step 5b): SyMBac's `Renderer`
-  currently erases cell pixels outside the fluid, so synthetic microscope
-  images cut off cells on the septum. The live viewer and preview script show
-  them correctly. On hold until real images are available (Q4).
+- **Rendering**: cells over the septum are rendered whole (step 5b), but
+  drawn like any other cell. Real ones on the ramp may look defocused or
+  dimmer (A16). `Renderer` needs a real dual-trench image to match; until
+  then, SyMBac's sample single-trench image crops the output too narrow.
 - Crossover rates, septum size and strain settings need real data (Q1–Q7;
   meeting questions in `docs/dual_trench_notes.md`). Q7: match on crossover
   events, or on the fraction of cells in the wrong channel?

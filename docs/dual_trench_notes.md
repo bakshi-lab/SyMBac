@@ -82,8 +82,8 @@ Tracks the problem as understood, decisions made, and assumptions that are
      Reference images: `reference_images/co_culture/` (untracked, locally
      excluded via `.git/info/exclude`).
    - **5a-1 (done):** `"post_frame"` event in `Simulation(extra_hooks=...)`.
-     **5a-2:** crossing mechanics + counter. **5b:** renderer shows cells
-     over the septum (needs approval: `Renderer` change).
+     **5a-2:** crossing mechanics + counter. **5b (done 2026-12-04):** renderer shows cells
+     over the septum (`cell_region_mask`).
 
 **Future steps (agreed, not scheduled):**
 - Species-specific physical parameters (flexibility, size, growth) for A and B.
@@ -343,6 +343,27 @@ config.
   installed editable) lacks `jax` and `chromatix`, which pip reports as
   SyMBac dependencies for the optics. Install them before using `Renderer`.
 
+## Step 5b: rendering cells over the septum (done 2026-12-04)
+
+- New `GeometrySpec.cell_region_mask` (`microfluidic_geometry.py`): where cells
+  may appear in rendered images. It defaults to `interior_mask`, so other
+  geometries are unchanged. `DualTrenchGeometrySpec` returns interior + septum.
+- `Renderer` (`renderer.py`, `generate_PC_OPL` inner function) clips cell
+  pixels and labels to `cell_region` instead of the interior (2 lines). The
+  device is still drawn from `interior_mask`, so the septum stays PDMS under
+  the cell.
+- Before: in **phase contrast**, cells over the septum were cut in both the
+  image and the labels. Fluorescence mode was never clipped.
+- `jax` 0.12.1 and `chromatix` 0.6.0 installed in `symbac` env.
+- First render: `~/Desktop/symbac_preview/dual_trench_render_septum.png`,
+  using SyMBac's sample single-trench *E. coli* 100x image as the "real" image.
+  Limitations until real dual-trench data arrive: the output is cropped to the
+  sample image's width (part of the right channel is cut off), and the
+  intensities are matched to a single trench.
+- **Open (A16):** cells on the ramp are drawn like any other cell (same
+  focus, same brightness). Real ones are higher up, so probably defocused or
+  dimmer. Check against raw data.
+
 ## Display notes
 
 - Plots use the user's soft PiYG palette (accessibility): background
@@ -379,6 +400,97 @@ config.
   - **Open chamber deferred:** two lineages side by side with no septum
     belongs to the future family-machine model, not the dual trench.
 
+## Answers from Erez (meeting 2026-12-03)
+
+- **Width: 0.9 to 1.3 µm.** Still to clarify: is that each channel's width,
+  and is it a range across chips, along the channel, or bottom to top?
+  The simulation currently uses 1.45 µm channels.
+- **Cross-section: the two channels are shaped like two inverted quarter-pipes
+  that overlap.** The septum is not a vertical wall. It is a curved ridge
+  where the two ceilings meet, so cells can scoot up the ramp between the
+  channels. This explains the crossovers physically.
+  - In a top-down image (and in our 2D model) a cell on the ramp sits between
+    the two columns. So a thin septum, plus cells that occasionally pass it,
+    is a fair 2D stand-in (supports the centroid model, A13–A15).
+  - The effective septum in projection may be much thinner than 1 µm, which
+    fits the PI's "lineages too far apart" point. The exact value depends on
+    how far the ridge reaches down.
+- **Hops need space on the other side.** In the key example Erez showed,
+  cells hopped over only *after* their neighbours in the other channel had
+  been lysed by phage. So p(hop) depends on occupancy on the far side: a
+  crossing cell should not be able to push established cells out of the way.
+  - Current centroid model: a leaky cell still collides with (and can shove)
+    cells in the far channel. **Proposed: make that stricter** so hops only
+    happen into free space. Options (undecided):
+    (a) occupancy gate: a cell turns leaky only while the far channel next to
+    it is empty; (b) a leaky cell yields: cells in the far channel cannot be
+    moved by it, so it only enters gaps. Gaps come from the open end or from
+    lysis (`lysis_p`), which mimics the phage example.
+  - **Chosen: (b)** (2026-12-03). **(a) is noted as a possible option going
+    forward**, if (b) is not enough. Avoid over-engineering either.
+  - **Tried (b) as "light leaky cells"** (`leaky_mass`, a fraction of normal
+    segment mass). It did not work. Leak 0.2, 200 frames, seed 0:
+
+    | leaky_mass | lysis_p | crossovers | wrong side | side-by-side pairs | straddling |
+    |---|---|---|---|---|---|
+    | 1 | 0 | 32 | 12.8% | 308 | 165 |
+    | 0.05 | 0 | 40 | 15.0% | 474 | 249 |
+    | 1 | 0.005 | 43 | 46.7% | 369 | 235 |
+    | 0.05 | 0.005 | 43 | 13.9% | 413 | 219 |
+
+    A light cell is slower to start moving but still passes its neighbours'
+    steady push straight through. Lightness changes inertia, not whether a cell
+    can push. So mass does not make a cell yield. (The 46.7% run: lysis
+    emptied part of one channel and the other species took it over, much
+    like the phage example.) `leaky_mass` was removed.
+  - **Switched to (a), occupancy gate** (2026-12-04, user's call). A cell that
+    rolled "able" is let through the septum, once per frame, only while no
+    part of another cell is past the midline beside it (its length plus one
+    cell width each end). A cell part-way across stays let through.
+    Trial (200 frames, seed 0; lysis_p is SyMBac's per-cell lysis chance):
+
+    | leak_fraction | lysis_p | crossovers | wrong side | side-by-side pairs | straddling |
+    |---|---|---|---|---|---|
+    | 0.05 / 0.2 / 1.0 | 0 | 0 | 0% | 0 | 0 |
+    | 0.05 / 0.2 | 0.005 | 0 | 0% | 0 | 0 |
+    | 1.0 | 0.005 | 5 | 34.8% | 58 | 44 |
+
+    Very strict, as intended. Packed channels never leave room beside a cell,
+    so hops happen only after lysis opens a gap. Then the few crossers
+    repopulate the emptied channel (a takeover, as in the phage example).
+    `leak_fraction` is no longer the main dial: **the rate is set mostly by
+    how often gaps open** (lysis), times `leak_fraction`. Check against the
+    raw data before tuning further.
+  - This revisits A9 ("no psychic checks"). The ramp geometry gives a
+    physical reason for it: a cell on the ramp is already partly over the
+    other channel, so it effectively "feels" whether there is room.
+- **Size dependence (noted, not planned):** p(hop) likely also depends on the
+  cell's size during growth. This is probably over-engineering for training
+  data; leave it out unless the raw data shows it matters.
+- **Plan: reverse-engineer the hop rule from observation.** Raw data of these
+  situations (phage lysis, then hops) may be available from 2026-12-04. Check
+  occupancy, size, position along the channel and timing before adding rules.
+
+## Where hops happen (2026-12-04, left as is)
+
+- Measured (3 runs, 300 frames, lysis 0.01): lysis is uniform along the
+  channel (quarters, closed to open end: 12, 17, 14, 12 cells). Crossovers
+  happen mid-channel (0.3-0.56 of the length). Near the open end, gaps close
+  within a frame or two, because the whole column above slides down.
+  Near the closed end they last longer, so lysis looks like it happens "at
+  the top".
+- The one real example showed a hop near the open end. Phage come in from
+  the open end, so real lysis is probably not uniform.
+- **Decision: leave it.** The goal is single-cell snapshot segmentation, and
+  the hop's position along the channel matters little for that (see below).
+  Possible later: lysis that rises towards the open end (own `post_frame`
+  hook, `lysis_p=0`), and/or a looser gate.
+- **What matters more for segmentation training:** what cells look like
+  locally: cells on or over the septum, cells side by side, neighbours of the
+  other species, and how they render (step 5b, fixed 2026-12-04: the renderer
+  used to cut off cells over the septum). Also the spread of channel width
+  (0.9-1.3 µm) and septum thickness.
+
 ## Centroid crossover model (step 6a, 2026-12-03)
 
 `SyMBac/physics/centroid_crossover.py`, `CentroidCrossover(geometry, leak_fraction, seed)`.
@@ -386,7 +498,8 @@ It is the simple model for training data. `SeptumCrossing` is pinned and unchang
 
 - **A13 Leaky cells.** Each newborn cell (the seed cells, and both parts of
   every division) is leaky with chance `leak_fraction`: the septum does not
-  collide with it. Nothing pushes it; it crosses only when crowding shoves it
+  collide with it. *Since 2026-12-04: "able to cross", let through only
+  beside free space (occupancy gate, see "Answers from Erez").* Nothing pushes it; it crosses only when crowding shoves it
   sideways. Daughters roll again rather than inherit (Q-a, approved).
 - **A14 Settling.** Once a leaky cell's centroid has passed the midline, or
   once it divides and rolls solid, it becomes solid to the septum again. This

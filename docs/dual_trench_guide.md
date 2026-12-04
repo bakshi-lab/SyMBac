@@ -16,7 +16,9 @@ septum leak fraction. The live window shows the left species in pink and the
 right species in green; a crossover summary is printed at the end.
 `docs/source/examples/dual_trench_preview.py` saves still pictures instead
 (no window), and `docs/source/examples/dual_trench_movie.py [OUT.mp4] [FRAMES]`
-renders an MP4 movie with the same settings (needs `ffmpeg`).
+renders an MP4 movie with the same settings (needs `ffmpeg`), and
+`docs/source/examples/dual_trench_render.py [OUT.png] [FRAMES]` saves synthetic
+phase-contrast images with species-coloured labels (needs `jax` and `chromatix`).
 
 ## The pieces
 

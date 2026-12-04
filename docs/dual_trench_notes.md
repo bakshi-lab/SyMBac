@@ -402,9 +402,29 @@ config.
 
 ## Answers from Erez (meeting 2026-12-03)
 
-- **Width: 0.9 to 1.3 µm.** Still to clarify: is that each channel's width,
-  and is it a range across chips, along the channel, or bottom to top?
-  The simulation currently uses 1.45 µm channels.
+- **Colours (red, yellow, cyan):** "These are all different constitutively
+  expressed reporters :) and loaded randomly" (Erez). So:
+  - There are (at least) three labelled populations, not two, and each
+    channel is filled at random. Both channels of a trench can carry the
+    same colour simply because of how they were loaded, not because of a
+    takeover. Takeovers need care when counting.
+  - Open: are these different strains or species, or **one strain with three
+    reporters**? If it is one strain, the physics (size, flexibility, growth)
+    is the same on both sides and only the fluorescence colour differs. That
+    would relax the "different physical properties" requirement.
+  - Code impact: `seed_right_channel` currently refuses to seed both channels
+    with the same species. Random loading means same-colour trenches are
+    real, so that check may need to become optional. Fluorescence rendering
+    could give each population its own colour channel.
+- **Imaging: phase contrast and fluorescence**, both. No brightfield needed
+  (SyMBac has no brightfield mode anyway).
+- **Septum width: 0.9 to 1.3 µm** (clarified 2026-12-04: this is the septum,
+  not the channels). The simulation's 1.0 µm is already inside that range, so
+  the PI's "lineages too far apart" is not explained by septum width alone.
+  It could be channel width (still unknown; we use 1.45 µm), or cells riding
+  the ramp edges in real images. Still to clarify: is the range chip to chip,
+  along the channel, or uncertainty?
+  - For training data: draw the septum width per simulation from 0.9-1.3 µm.
 - **Cross-section: the two channels are shaped like two inverted quarter-pipes
   that overlap.** The septum is not a vertical wall. It is a curved ridge
   where the two ceilings meet, so cells can scoot up the ramp between the

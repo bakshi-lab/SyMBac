@@ -38,7 +38,8 @@ SPECIES_LEFT = Species("A", cell_width=1.1, cell_max_length=6.65, max_length_std
                        max_bend_angle=0.005)
 SPECIES_RIGHT = Species("B", cell_width=1.0, cell_max_length=5.0, max_length_std=0.3, width_std=0.05,
                         max_bend_angle=0.02, growth_speed=0.8)
-LEAK_FRACTION = 0.05  # chance a newborn cell can pass the septum; 0 seals it (notes A13-A15)
+LEAK_FRACTION = 1.0  # chance a newborn cell is able to cross; 0 seals the septum (notes A13-A15)
+LYSIS_P = 0.01  # lysis per cell per frame; opens the gaps that crossovers need
 
 COLOURS = {"background": "#F7F7F6", "walls": "#D1D1D6", "text": "#555555",
            SPECIES_LEFT.name: "#e897c4", SPECIES_RIGHT.name: "#9acd61"}
@@ -57,7 +58,7 @@ sim = Simulation(
     trench_length=TRENCH_LENGTH, trench_width=CHANNEL_WIDTH,
     cell_width=SPECIES_LEFT.cell_width, cell_max_length=SPECIES_LEFT.cell_max_length,
     max_length_std=SPECIES_LEFT.max_length_std or 0.0, width_std=SPECIES_LEFT.width_std or 0.0,
-    sim_length=FRAMES, pix_mic_conv=PIX_MIC_CONV, resize_amount=RESIZE, gravity=0, phys_iters=15, lysis_p=0.0,
+    sim_length=FRAMES, pix_mic_conv=PIX_MIC_CONV, resize_amount=RESIZE, gravity=0, phys_iters=15, lysis_p=LYSIS_P,
     save_dir=tempfile.mkdtemp(prefix="dual_trench_movie_"), geometry=geometry,
     cell_config_overrides=SPECIES_LEFT.config_overrides(PIX_MIC_CONV, RESIZE),
     extra_hooks=crossover.extra_hooks(post_init=[seed_right_channel(

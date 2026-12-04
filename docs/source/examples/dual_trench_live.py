@@ -44,9 +44,10 @@ SPECIES_LEFT = Species("A", cell_width=1.1, cell_max_length=6.65, max_length_std
 SPECIES_RIGHT = Species("B", cell_width=1.0, cell_max_length=5.0, max_length_std=0.3, width_std=0.05,
                         max_bend_angle=0.02, growth_speed=0.8)
 
-# Septum crossovers (design notes A13-A15): chance a newborn cell can pass the septum.
-# 0 seals it; keep at or below about 0.2 (higher saturates, see notes).
-LEAK_FRACTION = 0.05
+# Septum crossovers (design notes A13-A15 and the occupancy gate): cells hop only
+# into free space, so crossovers need lysis to open gaps.
+LEAK_FRACTION = 1.0  # chance a newborn cell is able to cross; 0 seals the septum
+LYSIS_P = 0.01  # chance per cell per frame of lysis (stand-in for phage); 0 = none
 
 # --- Colours: soft PiYG palette ------------------------------------------------
 
@@ -103,7 +104,7 @@ sim = Simulation(
     resize_amount=RESIZE,
     gravity=0,
     phys_iters=15,
-    lysis_p=0.0,
+    lysis_p=LYSIS_P,
     save_dir=tempfile.mkdtemp(prefix="dual_trench_"),
     geometry=geometry,
     cell_config_overrides=SPECIES_LEFT.config_overrides(PIX_MIC_CONV, RESIZE),

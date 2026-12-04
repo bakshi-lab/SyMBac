@@ -52,7 +52,17 @@ def _single_cell_sim(geometry, leak_fraction):
         post_step_hooks=[crossover._on_step],
         post_division_hooks=[crossover._on_division],
     )
+    crossover._on_frame(sim)  # first frame: the gate opens (nothing in the far channel)
     return sim, crossover, layout
+
+
+def _add_cell(sim, layout, geometry, local_x, local_y):
+    """Add a non-growing, upright cell centred at local (x, y)."""
+    config = _cell_config(layout, geometry, START_POS=layout.to_world_point((local_x, local_y)), SPECIES="B")
+    cell = SimCell(sim.space, config=config, start_pos=config.START_POS, group_id=sim.next_group_id)
+    sim.colony.add_cell(cell)
+    sim.next_group_id += 1
+    return cell
 
 
 def _run_frames(sim, crossover, n, push=0.0):
@@ -110,7 +120,7 @@ def test_a_leaky_cell_crosses_is_logged_once_and_settles_solid():
     assert [(e.from_channel, e.to_channel, e.species) for e in crossover.events] == [("left", "right", "A")]
     assert not _is_leaky(cell) and crossover.leaky_cell_ids == set()
     assert np.all(_local_x(cell, layout) > geometry.septum_thickness / 2.0)  # clear of the septum, in its new channel
-    assert crossover.crossover_rate == pytest.approx(1 / 20)  # one crossover, one cell, 20 frames
+    assert crossover.crossover_rate == pytest.approx(1 / 21)  # one crossover, one cell, 21 frames
     snapshot = SimpleNamespace(segment_positions=[tuple(s.position) for s in cell.physics_representation.segments])
     assert centroid_channel(snapshot, geometry, layout) == "right"
 
@@ -149,8 +159,39 @@ def test_a_wobble_across_the_midline_counts_once_and_going_back_does_not_count()
     cell = sim.cells[0]
     segments = cell.physics_representation.segments
     place(straddle)  # starts settling
-    place(np.full(len(segments), -10.0))  # but settles back home
-    assert crossover.events == [] and not _is_leaky(cell)
+    place(np.full(len(segments), -10.0))  # but goes back home
+    assert crossover.events == [] and _is_leaky(cell)  # still able, and the far side is still free
+
+
+def test_the_gate_lets_cells_through_only_beside_free_space():
+    geometry = _geometry()
+    sim, crossover, layout = _single_cell_sim(geometry, leak_fraction=1.0)
+    cell = sim.cells[0]
+    assert _is_leaky(cell)
+    y = layout.to_local_points([tuple(s.position) for s in cell.physics_representation.segments])[:, 1]
+
+    right = geometry.channel_centres[1]
+    far_away = _add_cell(sim, layout, geometry, right, y.max() + 200.0)  # in the far channel, but well below
+    crossover._on_frame(sim)
+    assert _is_leaky(cell)
+
+    _add_cell(sim, layout, geometry, right, float(y.mean()))  # right beside it
+    crossover._on_frame(sim)
+    assert not _is_leaky(cell) and cell.group_id in crossover.able_cell_ids  # shut, but still able
+    assert far_away.group_id not in crossover.able_cell_ids  # added by hand: never rolled
+
+
+def test_a_cell_part_way_across_stays_let_through():
+    geometry = _geometry()
+    sim, crossover, layout = _single_cell_sim(geometry, leak_fraction=1.0)
+    cell = sim.cells[0]
+    segments = cell.physics_representation.segments
+    ys = [layout.to_local_points([tuple(s.position)])[0, 1] for s in segments]
+    for segment, x, y in zip(segments, np.linspace(-1.0, 3.0, len(segments)), ys):
+        segment.body.position = layout.to_world_point((x, y))
+    _add_cell(sim, layout, geometry, geometry.channel_centres[1], float(np.mean(ys)))
+    crossover._on_frame(sim)
+    assert _is_leaky(cell)
 
 
 def test_new_segments_get_the_leaky_filter():

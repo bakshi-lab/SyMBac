@@ -11,20 +11,26 @@ Model
 -----
 1. **Leaky cells.** Each cell rolls once when it is born: the two seed cells
    at ``post_init``, and both parts of a dividing cell at ``post_division``.
-   With chance ``leak_fraction`` the septum does not collide with the cell
-   (a collision filter). Walls and other cells still collide with it, and
-   nothing pushes it. It crosses only if its neighbours shove it sideways.
-2. **Centroid check.** Once per frame, each leaky cell is checked for which
-   side of the septum's midline (local x = 0) its centroid (the mean of its
-   segment centres) lies on. Once the centroid is past the midline, the cell
-   starts settling.
-3. **Settling.** A settling cell becomes solid to the septum again, so it
-   stays where it is. The same happens to a leaky cell after it divides and
-   rolls solid. The change only happens once all of the cell's segment
-   centres are on one side of the midline. Otherwise the septum would push
-   the cell's two ends in opposite directions. Until then the cell stays
-   leaky.
-4. **Counting.** A crossover is logged in :attr:`CentroidCrossover.events`
+   With chance ``leak_fraction`` it is *able* to cross. Nothing pushes it:
+   it crosses only if its neighbours shove it sideways.
+2. **Occupancy gate.** Once per frame, a cell that is able to cross (and is
+   wholly on its own side) is let through the septum only while the far
+   channel beside it is empty. "Beside it" means any part of another cell
+   past the midline within the cell's own length, plus one cell width either
+   end. Being let through means the septum does not collide with it (a
+   collision filter); walls and other cells still do. So hops only happen
+   into free space, for example near the open end or after lysis (notes:
+   Erez's phage example). A crossing never starts beside established cells.
+   The gate is checked once per frame, so a cell already part-way across
+   stays let through, even if a neighbour moves in.
+3. **Settling.** A cell that is wholly on the far side of the septum's
+   midline (local x = 0) becomes solid to the septum again and stops being
+   able to cross, so it stays in its new channel. A let-through cell that
+   divides and rolls "not able" becomes solid the same way, on whichever
+   side it is wholly on. Cells become solid only when all segment centres are
+   on one side of the midline. Otherwise the septum would push the cell's two
+   ends in opposite directions.
+4. **Counting (centroid check).** A crossover is logged in :attr:`CentroidCrossover.events`
    when a cell settles on the other side from where it last settled. A
    daughter starts with its mother's side. A cell whose centroid wobbles
    across the midline therefore counts once, and a cell that goes back does
@@ -102,7 +108,12 @@ class CentroidCrossover:
         This is the denominator of :attr:`crossover_rate`.
     """
 
-    def __init__(self, geometry: DualTrenchGeometrySpec, leak_fraction: float, seed: int | None = None):
+    def __init__(
+        self,
+        geometry: DualTrenchGeometrySpec,
+        leak_fraction: float,
+        seed: int | None = None,
+    ):
         if not 0.0 <= float(leak_fraction) <= 1.0:
             raise ValueError("leak_fraction must be in [0, 1].")
         self.geometry = geometry
@@ -135,6 +146,11 @@ class CentroidCrossover:
         return set(self._leaky)
 
     @property
+    def able_cell_ids(self) -> set[int]:
+        """IDs of cells that rolled "able to cross" and have not crossed yet."""
+        return set(self._able)
+
+    @property
     def crossover_rate(self) -> float:
         """Crossovers per cell per frame in the last run (0 before any frame)."""
         return len(self.events) / self.cell_frames if self.cell_frames else 0.0
@@ -145,8 +161,9 @@ class CentroidCrossover:
         self.events: list[CrossoverEvent] = []
         self.cell_frames = 0
         self._rng = np.random.default_rng(self.seed)
-        self._leaky: set[int] = set()  # cells passing through the septum
-        self._settling: set[int] = set()  # leaky cells waiting to become solid
+        self._able: set[int] = set()  # rolled "able to cross", not crossed yet
+        self._leaky: set[int] = set()  # the septum does not collide with these now
+        self._settling: set[int] = set()  # leaky, not able: solid once on one side
         self._side: dict[int, str] = {}  # side each cell last settled on
         self._frame = 0
 
@@ -183,25 +200,31 @@ class CentroidCrossover:
         live = {cell.group_id: cell for cell in sim.cells}
         for gone in set(self._side) - set(live):  # left the trench or lysed
             self._side.pop(gone)
-            self._leaky.discard(gone)
-            self._settling.discard(gone)
+            for state in (self._able, self._leaky, self._settling):
+                state.discard(gone)
+        local = {cell_id: self._local_points(cell) for cell_id, cell in live.items()}
         for cell_id, cell in live.items():
+            x = local[cell_id][:, 0]
+            if not (np.all(x < 0.0) or np.all(x > 0.0)):
+                continue  # part-way across: carries on as it is
             home = self._side.setdefault(cell_id, self._centroid_side(cell))
-            if cell_id in self._leaky and self._centroid_side(cell) != home:
-                self._settling.add(cell_id)
-            if cell_id in self._settling and self._on_one_side(cell):
+            if self._centroid_side(cell) != home or cell_id in self._settling:
                 self._settle(cell)
+            elif cell_id in self._able:
+                self._set_leaky(cell, self._far_side_free(cell, local))
         self.cell_frames += len(live)
         self._frame += 1
 
     # --- helpers ---------------------------------------------------------------
 
     def _roll(self, cell) -> None:
-        """Make a newborn cell leaky with chance ``leak_fraction``, otherwise solid."""
+        """Make a newborn cell able to cross with chance ``leak_fraction``."""
         if self.leak_fraction > 0 and self._rng.random() < self.leak_fraction:
+            self._able.add(cell.group_id)  # let through by the gate, from the next frame
             self._settling.discard(cell.group_id)
-            self._set_leaky(cell, True)
-        elif cell.group_id in self._leaky:
+            return
+        self._able.discard(cell.group_id)
+        if cell.group_id in self._leaky:
             self._settling.add(cell.group_id)  # turns solid once it is on one side
             if self._on_one_side(cell):
                 self._settle(cell)
@@ -209,6 +232,7 @@ class CentroidCrossover:
     def _settle(self, cell) -> None:
         """Make a cell that is on one side of the midline solid; log it if that side is new."""
         self._set_leaky(cell, False)
+        self._able.discard(cell.group_id)
         side, before = self._centroid_side(cell), self._side.get(cell.group_id)
         if before is not None and side != before:
             self._log(cell, before, side)
@@ -226,6 +250,27 @@ class CentroidCrossover:
         for segment in cell.physics_representation.segments:
             if segment.shape.filter != wanted:
                 segment.shape.filter = wanted
+
+    def _far_side_free(self, cell, local: dict) -> bool:
+        """No part of another cell is past the midline beside this cell (its length + one width each end).
+
+        ``local`` maps every live cell's ID to its segment centres in local coordinates.
+        """
+        cell_id = cell.group_id
+        own = local[cell_id]
+        far = 1.0 if self._side[cell_id] == "left" else -1.0
+        margin = 2.0 * float(max(segment.radius for segment in cell.physics_representation.segments))
+        low, high = own[:, 1].min() - margin, own[:, 1].max() + margin
+        for other_id, points in local.items():
+            if other_id != cell_id:
+                beside = (far * points[:, 0] > 0.0) & (points[:, 1] >= low) & (points[:, 1] <= high)
+                if beside.any():
+                    return False
+        return True
+
+    def _local_points(self, cell) -> np.ndarray:
+        positions = np.array([tuple(segment.position) for segment in cell.physics_representation.segments])
+        return self.layout.to_local_points(positions)
 
     def _local_x(self, cell) -> np.ndarray:
         positions = np.array([tuple(segment.position) for segment in cell.physics_representation.segments])

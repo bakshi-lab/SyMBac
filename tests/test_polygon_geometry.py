@@ -136,3 +136,73 @@ def test_downward_crypt_opens_at_its_tip():
     assert abs(x) < 3.0 and y < 15.0  # top middle, far from the opening
     assert spec.cell_out_of_bounds(_world(layout, (0, 150), (0, 160)), [5, 5], layout)  # left through the tip
     assert not spec.positions_within_bounds(_world(layout, (30, 150)), [5], layout, enforce_open_end_cap=False)
+
+
+# --- Step 2: helpers in µm and hand-drawn outlines ----------------------------------------
+from SyMBac.physics.polygon_geometry import crypt, family_machine, from_points, load_outline  # noqa: E402
+
+UNITS = dict(pix_mic_conv=0.065, resize_amount=3)  # 46.15 px per µm
+PX = 3 / 0.065
+
+
+def test_family_machine_has_the_requested_size():
+    spec = family_machine(20.0, 8.0, **UNITS)
+    assert np.ptp(spec.wall[:, 0]) == pytest.approx(20 * PX)
+    assert spec.open_end_y == pytest.approx(8 * PX)
+    assert spec.mouth_x == pytest.approx((-10 * PX, 10 * PX))
+
+
+def test_rounded_corners_stay_tangent_and_inside_the_box():
+    sharp = family_machine(20.0, 8.0, **UNITS)
+    round_ = family_machine(20.0, 8.0, corner_radius=2.0, **UNITS)
+    assert len(round_.wall) == 2 + 2 * 8
+    assert np.all(sharp.contains(round_.wall[1:-1] * 0.999))  # arcs sit inside the sharp box
+    corner = np.array([[-10 * PX + 0.3 * PX, 0.3 * PX]])  # just inside the sharp corner
+    assert sharp.contains(corner)[0] and not round_.contains(corner)[0]
+    with pytest.raises(ValueError, match="too large"):
+        family_machine(20.0, 8.0, corner_radius=5.0, **UNITS)
+
+
+def test_crypt_points_down_and_opens_at_its_tip():
+    spec = crypt(16.0, 12.0, 1.5, **UNITS)
+    assert spec.mouth_x == pytest.approx((-0.75 * PX, 0.75 * PX))
+    assert spec.open_end_y == pytest.approx(12 * PX)
+    assert np.ptp(spec.wall[:, 0]) == pytest.approx(16 * PX)
+    with pytest.raises(ValueError, match="opening_width"):
+        crypt(16.0, 12.0, 20.0, **UNITS)
+
+
+def test_from_points_converts_napari_rows_and_cols_to_simulation_pixels():
+    path_rc = np.array([[100.0, 10.0], [0.0, 10.0], [0.0, 50.0], [100.0, 50.0]])  # (row, col), image px
+    spec = from_points(path_rc, points_pix_mic_conv=0.1, **UNITS)  # drawn on a 0.1 µm/px image
+    assert np.ptp(spec.wall[:, 0]) == pytest.approx(4.0 * PX)  # 40 px * 0.1 µm = 4 µm wide
+    assert spec.open_end_y == pytest.approx(10.0 * PX)  # 100 px * 0.1 µm = 10 µm deep
+
+
+def test_from_points_closed_polygon_with_an_opening_edge_and_a_tilted_mouth():
+    polygon_xy = np.array([[0.0, 0.0], [40.0, 0.0], [40.0, 101.0], [0.0, 99.0]])  # opening: points 2 -> 3
+    spec = from_points(polygon_xy, order="xy", opening_edge=2, points_pix_mic_conv=1.0, **UNITS)
+    assert spec.open_end_y == pytest.approx(100.0 * PX)  # tilted ends levelled to their mean
+    assert spec.mouth_x == pytest.approx((-20 * PX, 20 * PX))
+
+
+def test_from_points_simplify_drops_small_wiggles():
+    xs = np.linspace(0, 40, 81)
+    top = np.column_stack([xs, 0.05 * np.sin(xs * 7)])  # 0.05 µm wiggle along the top wall
+    outline = np.vstack([[[0, 30]], top, [[40, 30]]])
+    rough = from_points(outline, order="xy", points_pix_mic_conv=1.0, **UNITS)
+    smooth = from_points(outline, order="xy", points_pix_mic_conv=1.0, simplify=0.2, **UNITS)
+    assert len(smooth.wall) < 10 < len(rough.wall)
+
+
+def test_load_outline_formats(tmp_path):
+    rc = np.array([[30.0, 0.0], [0.0, 0.0], [0.0, 20.0], [30.0, 20.0]])
+    np.save(tmp_path / "a.npy", rc)
+    np.savetxt(tmp_path / "b.csv", rc, delimiter=",", header="row,col", comments="")
+    napari_csv = "index,shape-type,vertex-index,axis-0,axis-1\n" + "".join(
+        f"0,path,{i},{r},{c}\n" for i, (r, c) in enumerate(rc)) + "1,path,0,5,5\n1,path,1,6,6\n"
+    (tmp_path / "c.csv").write_text(napari_csv)
+    for name in ["a.npy", "b.csv", "c.csv"]:
+        assert np.allclose(load_outline(tmp_path / name), rc), name
+    spec = from_points(tmp_path / "c.csv", points_pix_mic_conv=1.0, **UNITS)
+    assert spec.open_end_y == pytest.approx(30 * PX)

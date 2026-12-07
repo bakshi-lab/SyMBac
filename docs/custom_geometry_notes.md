@@ -27,6 +27,23 @@ family device and crypt.
 - **Seed:** the highest inside point with at least 2 segment radii of room,
   nearest the middle. Can be set by hand with `seed_position`.
 
+## Helpers (step 2)
+
+- `family_machine(width, depth, corner_radius=0)` and
+  `crypt(top_width, depth, opening_width, corner_radius=0)`: sizes in µm,
+  converted with `pix_mic_conv` and `resize_amount` (same values as
+  `Simulation`). Rounded corners are arcs of 8 points.
+- `from_points(points, pix_mic_conv, resize_amount, points_pix_mic_conv=None,
+  order="rc", opening_edge=None, simplify=0)`: a hand-drawn outline. Takes an
+  array or a file (`load_outline`: `.npy`, plain 2-column CSV, or napari's
+  Shapes CSV).
+  - Draw a **path** in napari from one end of the opening round the walls to
+    the other; or draw a **polygon** and say which edge is the opening with
+    `opening_edge`.
+  - `points_pix_mic_conv` is the µm/px of the image you drew on (defaults to
+    the simulation's). Use 1.0 if the points are already in µm.
+  - Saving from napari: `np.save("device.npy", viewer.layers["device"].data[0])`.
+
 ## Assumptions
 
 - **G1. One opening, a straight horizontal edge at the bottom.** This keeps the
@@ -50,3 +67,9 @@ family device and crypt.
 - **G5. The dual channel is not a polygon** (two channels plus a septum cells
   can cross). It stays `DualTrenchGeometrySpec` on `feat/dual-trench`, so its
   notebook needs that branch merged first.
+- **G6. A drawn opening is levelled:** its two ends are set to their mean y.
+  Draw the device upright, opening at the bottom; a tilted drawing is not
+  rotated.
+- **G7. Wall thickness stays in pixels** (default 10), also in the µm helpers.
+  It only matters for the physics (thicker walls stop fast cells tunnelling);
+  the rendered device comes from the outline, not the wall thickness.

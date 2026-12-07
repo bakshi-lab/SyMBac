@@ -303,3 +303,176 @@ class PolygonGeometrySpec(GeometrySpec):
                     velocity = velocity - into_wall * push
                 body.velocity = vec_type(float(velocity[0]), float(velocity[1]))
         return projected, changed_x, changed_y
+
+
+# --- Building outlines in µm ------------------------------------------------------------
+
+
+def _px_per_um(pix_mic_conv: float, resize_amount: float) -> float:
+    return float(resize_amount) / float(pix_mic_conv)
+
+
+def _rounded_corner(corner, previous, following, radius: float, n: int) -> np.ndarray:
+    """Replace a corner by an arc of the given radius (n points), tangent to both edges."""
+    corner, previous, following = (np.asarray(p, float) for p in (corner, previous, following))
+    if radius <= 0:
+        return corner[None]
+    a = (previous - corner) / np.linalg.norm(previous - corner)
+    b = (following - corner) / np.linalg.norm(following - corner)
+    half = 0.5 * np.arccos(np.clip(a @ b, -1.0, 1.0))
+    reach = radius / np.tan(half)
+    if reach > min(np.linalg.norm(previous - corner), np.linalg.norm(following - corner)) / 2:
+        raise ValueError("corner_radius is too large for this shape.")
+    start, end = corner + reach * a, corner + reach * b
+    centre = corner + (a + b) / np.linalg.norm(a + b) * radius / np.sin(half)
+    angles = [np.arctan2(*(p - centre)[::-1]) for p in (start, end)]
+    sweep = (angles[1] - angles[0] + np.pi) % (2 * np.pi) - np.pi
+    t = angles[0] + np.linspace(0.0, sweep, n)
+    return centre + radius * np.column_stack([np.cos(t), np.sin(t)])
+
+
+def _with_rounded_corners(wall, radius: float, n: int = 8) -> np.ndarray:
+    """Round every inner corner of an outline (not the two ends at the opening)."""
+    wall = np.asarray(wall, float)
+    pieces = [wall[:1]]
+    for i in range(1, len(wall) - 1):
+        pieces.append(_rounded_corner(wall[i], wall[i - 1], wall[i + 1], radius, n))
+    pieces.append(wall[-1:])
+    return np.vstack(pieces)
+
+
+def family_machine(width: float, depth: float, *, pix_mic_conv: float, resize_amount: float,
+                   corner_radius: float = 0.0, **kwargs) -> PolygonGeometrySpec:
+    """A wide, shallow chamber open along its whole bottom edge.
+
+    Parameters
+    ----------
+    width, depth : float
+        Inside width and depth of the chamber, in µm.
+    pix_mic_conv, resize_amount : float
+        As passed to ``Simulation``; they convert µm to simulation pixels.
+    corner_radius : float
+        Radius of the two closed-end corners, in µm (0 = sharp).
+    **kwargs
+        Passed to :class:`PolygonGeometrySpec` (``wall_thickness``, ``seed_position``, ...).
+    """
+    s = _px_per_um(pix_mic_conv, resize_amount)
+    w, d = 0.5 * width * s, depth * s
+    wall = _with_rounded_corners([(-w, d), (-w, 0), (w, 0), (w, d)], corner_radius * s)
+    return PolygonGeometrySpec(wall, **kwargs)
+
+
+def crypt(top_width: float, depth: float, opening_width: float, *, pix_mic_conv: float, resize_amount: float,
+          corner_radius: float = 0.0, **kwargs) -> PolygonGeometrySpec:
+    """A triangle pointing down: a wide closed top narrowing to a small opening at its tip.
+
+    Parameters
+    ----------
+    top_width : float
+        Inside width of the closed top, in µm.
+    depth : float
+        Distance from the closed top to the opening, in µm.
+    opening_width : float
+        Width of the cut-off tip, in µm. Make it at least one cell wide so cells can leave.
+    pix_mic_conv, resize_amount : float
+        As passed to ``Simulation``.
+    corner_radius : float
+        Radius of the two top corners, in µm (0 = sharp).
+    **kwargs
+        Passed to :class:`PolygonGeometrySpec`.
+    """
+    if not 0 < opening_width < top_width:
+        raise ValueError("opening_width must be positive and narrower than top_width.")
+    s = _px_per_um(pix_mic_conv, resize_amount)
+    t, o, d = 0.5 * top_width * s, 0.5 * opening_width * s, depth * s
+    wall = _with_rounded_corners([(-o, d), (-t, 0), (t, 0), (o, d)], corner_radius * s)
+    return PolygonGeometrySpec(wall, **kwargs)
+
+
+# --- Outlines drawn by hand (e.g. a napari Shapes layer) ---------------------------------
+
+
+def load_outline(path) -> np.ndarray:
+    """Read outline points saved from napari, as (row, col).
+
+    Parameters
+    ----------
+    path : str or Path
+        A ``.npy`` file (e.g. ``np.save(path, viewer.layers["device"].data[0])``), a CSV
+        with two numeric columns (row, col), or napari's own Shapes CSV (columns
+        ``index, shape-type, vertex-index, axis-0, axis-1``; the first shape is used).
+
+    Returns
+    -------
+    numpy.ndarray, shape (N, 2)
+    """
+    from pathlib import Path
+
+    path = Path(path)
+    if path.suffix == ".npy":
+        return np.asarray(np.load(path), dtype=float)[:, -2:]
+    header = path.read_text().splitlines()[0]
+    if "axis-0" in header:
+        table = np.genfromtxt(path, delimiter=",", names=True, dtype=None, encoding=None)
+        first = table["index"] == table["index"][0]
+        return np.column_stack([table["axis0"][first], table["axis1"][first]]).astype(float)
+    skip = 0 if all(_is_number(v) for v in header.split(",")) else 1
+    return np.loadtxt(path, delimiter=",", skiprows=skip)[:, -2:]
+
+
+def _is_number(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
+
+
+def from_points(points, *, pix_mic_conv: float, resize_amount: float, points_pix_mic_conv: float | None = None,
+                order: str = "rc", opening_edge: int | None = None, simplify: float = 0.0,
+                **kwargs) -> PolygonGeometrySpec:
+    """A device from hand-drawn outline points (e.g. a napari path or polygon).
+
+    Parameters
+    ----------
+    points : array_like or str or Path
+        Outline points, or a file for :func:`load_outline`. An open path runs from one
+        end of the opening round the walls to the other. A closed polygon needs
+        ``opening_edge``.
+    pix_mic_conv, resize_amount : float
+        As passed to ``Simulation``.
+    points_pix_mic_conv : float, optional
+        µm per pixel of the image the outline was drawn on. Defaults to ``pix_mic_conv``
+        (drawn on an image at the simulation's pixel size). Use 1.0 for points in µm.
+    order : {"rc", "xy"}
+        ``"rc"`` for (row, col) as napari gives them, ``"xy"`` for (x, y).
+    opening_edge : int, optional
+        For a closed polygon: the opening is the edge from point ``opening_edge`` to the next.
+    simplify : float
+        Drop wiggles smaller than this, in µm (Douglas-Peucker), before building the walls.
+    **kwargs
+        Passed to :class:`PolygonGeometrySpec`.
+
+    Notes
+    -----
+    The two ends of the opening are set to their mean y, so a slightly tilted opening
+    becomes horizontal. Draw the device with its opening at the bottom.
+    """
+    from skimage.measure import approximate_polygon
+
+    if isinstance(points, (str,)) or hasattr(points, "suffix"):
+        points = load_outline(points)
+    points = np.asarray(points, dtype=float)
+    if order == "rc":
+        points = points[:, ::-1]
+    elif order != "xy":
+        raise ValueError('order must be "rc" or "xy".')
+    if opening_edge is not None:
+        k = int(opening_edge) % len(points)
+        points = np.roll(points, -(k + 1), axis=0)  # now the opening joins the last point to the first
+    um = points * (pix_mic_conv if points_pix_mic_conv is None else points_pix_mic_conv)
+    if simplify > 0:
+        um = approximate_polygon(um, tolerance=simplify)
+    wall = um * _px_per_um(pix_mic_conv, resize_amount)
+    wall[[0, -1], 1] = wall[[0, -1], 1].mean()
+    return PolygonGeometrySpec(wall, **kwargs)

@@ -206,3 +206,31 @@ def test_load_outline_formats(tmp_path):
         assert np.allclose(load_outline(tmp_path / name), rc), name
     spec = from_points(tmp_path / "c.csv", points_pix_mic_conv=1.0, **UNITS)
     assert spec.open_end_y == pytest.approx(30 * PX)
+
+
+def test_quick_clearance_map_never_overestimates():
+    for wall in (BOX, CRYPT, FUNNEL):
+        spec = PolygonGeometrySpec(wall)
+        rng = np.random.default_rng(0)
+        lo, hi = spec.wall.min(axis=0) - 10, spec.wall.max(axis=0) + 10
+        points = rng.uniform(lo, hi, size=(5000, 2))
+        exact = np.where(spec.contains(points), spec.wall_distance(points), 0.0)
+        assert np.all(spec._sure_clearance(points) <= exact + 1e-6)
+
+
+def test_short_simulation_keeps_cells_inside_the_crypt(tmp_path):
+    from SyMBac.simulation import Simulation
+
+    np.random.seed(0)
+    spec = crypt(10.0, 8.0, 1.5, **UNITS)
+    sim = Simulation(trench_length=8, trench_width=1.5, cell_max_length=3.0, cell_width=1.0, max_length_std=0.3,
+                     width_std=0.05, sim_length=8, pix_mic_conv=0.065, resize_amount=3, gravity=0, phys_iters=15,
+                     lysis_p=0.0, save_dir=str(tmp_path), geometry=spec)
+    sim.run_simulation(show_window=False)
+    _, layout = sim.ensure_geometry_layout()
+    assert len(sim.cell_timeseries[-1]) > 1  # it grew and divided
+    for frame in sim.cell_timeseries:
+        for snap in frame:
+            local = layout.to_local_points(snap.segment_positions)
+            inside = local[:, 1] <= spec.open_end_y
+            assert np.all(spec.contains(local[inside]))  # no segment centre through a wall

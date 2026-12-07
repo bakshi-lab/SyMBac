@@ -10,7 +10,7 @@ family device and crypt.
    tests. **Done 2026-12-07.**
 2. Helpers `family_machine` and `crypt`, plus `from_points` to load a drawn
    outline (scale, napari's (row, col) order).
-3. Simulation runs with cells staying inside.
+3. Simulation runs with cells staying inside. **Done 2026-12-07.**
 4. Rendering, an example script, and the notebooks.
 
 ## How it works (step 1)
@@ -43,6 +43,30 @@ family device and crypt.
   - `points_pix_mic_conv` is the µm/px of the image you drew on (defaults to
     the simulation's). Use 1.0 if the points are already in µm.
   - Saving from napari: `np.save("device.npy", viewer.layers["device"].data[0])`.
+
+## Simulation check (step 3, 2026-12-07)
+
+150 frames, cells 1.0 µm wide, 3 µm at division, no lysis, `resize_amount` 3.
+
+| device | time | cells at end | cells that left | worst wall overlap |
+|---|---|---|---|---|
+| family machine 25 x 8 µm, 1 µm corners | 295 s | 84 | 2435 | 0.02 µm |
+| crypt 16 x 12 µm, 1.5 µm opening | 883 s | 89 | 132 | 0.07 µm |
+
+- Cells stay inside: the worst overlap with a wall is about one real pixel
+  (0.065 µm) or less. Cells leave only through the opening.
+- **Speed fix.** The first version spent 75% of the run in
+  `cell_out_of_bounds`, which runs for every cell at every physics substep.
+  Now the inside and distance tests are vectorised, and a coarse clearance map
+  (`_sure_clearance`) skips the exact test for points well inside. That brings
+  it down to about 20%.
+- **Crypt jams.** The family machine fills and keeps flowing out through its
+  whole bottom edge. The crypt fills up and jams: few cells get out through
+  the 1.5 µm tip, and cells deep inside stop growing. SyMBac slows growth with
+  compression (`simulation.py`, `cell_growth_rate_updater`: rate x
+  compression^4), so they stay short and look round. It is also slower per
+  frame (about 6 s vs 2 s), probably from the physics solver working on a
+  packed colony rather than from the geometry.
 
 ## Assumptions
 

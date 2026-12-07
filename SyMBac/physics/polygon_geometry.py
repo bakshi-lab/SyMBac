@@ -38,14 +38,15 @@ def points_in_polygon(points, polygon) -> np.ndarray:
     """
     points = np.asarray(points, dtype=np.float64).reshape(-1, 2)
     polygon = np.asarray(polygon, dtype=np.float64)
-    x, y = points[:, 0], points[:, 1]
-    inside = np.zeros(len(points), dtype=bool)
-    for (x1, y1), (x2, y2) in zip(polygon, np.roll(polygon, -1, axis=0)):
-        crosses = (y1 > y) != (y2 > y)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            x_cross = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
-        inside ^= crosses & (x < x_cross)
-    return inside
+    if len(points) * len(polygon) > 2_000_000:  # large rasters: loop over edges to save memory
+        return np.concatenate([points_in_polygon(chunk, polygon)
+                               for chunk in np.array_split(points, len(points) * len(polygon) // 1_000_000 + 1)])
+    a, b = polygon[None, :, :], np.roll(polygon, -1, axis=0)[None, :, :]
+    x, y = points[:, 0:1], points[:, 1:2]
+    crosses = (a[..., 1] > y) != (b[..., 1] > y)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        x_cross = a[..., 0] + (y - a[..., 1]) * (b[..., 0] - a[..., 0]) / (b[..., 1] - a[..., 1])
+    return (np.count_nonzero(crosses & (x < x_cross), axis=1) % 2).astype(bool)
 
 
 def nearest_on_segments(points, starts, ends) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -66,17 +67,18 @@ def nearest_on_segments(points, starts, ends) -> tuple[np.ndarray, np.ndarray, n
         Which segment it lies on.
     """
     points = np.asarray(points, dtype=np.float64).reshape(-1, 2)
-    best = np.full(len(points), np.inf)
-    nearest = np.zeros_like(points)
-    index = np.zeros(len(points), dtype=int)
-    for i, (a, b) in enumerate(zip(np.asarray(starts, float), np.asarray(ends, float))):
-        ab = b - a
-        t = np.clip(((points - a) @ ab) / max(float(ab @ ab), 1e-12), 0.0, 1.0)
-        foot = a + t[:, None] * ab
-        distance = np.hypot(*(points - foot).T)
-        closer = distance < best
-        best[closer], nearest[closer], index[closer] = distance[closer], foot[closer], i
-    return best, nearest, index
+    starts, ends = np.asarray(starts, np.float64), np.asarray(ends, np.float64)
+    if len(points) * len(starts) > 2_000_000:  # large rasters: work in chunks to save memory
+        parts = [nearest_on_segments(chunk, starts, ends)
+                 for chunk in np.array_split(points, len(points) * len(starts) // 1_000_000 + 1)]
+        return tuple(np.concatenate(part) for part in zip(*parts))
+    ab = ends - starts
+    t = np.einsum("psk,sk->ps", points[:, None, :] - starts[None], ab) / np.maximum(np.einsum("sk,sk->s", ab, ab), 1e-12)
+    feet = starts[None] + np.clip(t, 0.0, 1.0)[..., None] * ab[None]
+    distances = np.hypot(*(points[:, None, :] - feet).transpose(2, 0, 1))
+    index = np.argmin(distances, axis=1)
+    rows = np.arange(len(points))
+    return distances[rows, index], feet[rows, index], index
 
 
 def _segments_cross(p1, p2, q1, q2) -> bool:
@@ -156,6 +158,12 @@ class PolygonGeometrySpec(GeometrySpec):
         )
         self._default_padding = max(24.0, 2.0 * t)
         self._characteristic_width = 2.0 * float(self._clearance(self._grid(100)).max())
+        # Coarse map of wall clearance (0 outside), for a quick "surely fine" test before the exact one.
+        self._raster_step = max(1.0, float(np.ptp(self.wall, axis=0).max()) / 1000.0)
+        self._raster_origin = self.wall.min(axis=0)
+        nodes = self._grid(0, step=self._raster_step)
+        n_cols = len(np.arange(self._raster_origin[0], self.wall[:, 0].max() + self._raster_step, self._raster_step))
+        self._raster = self._clearance(nodes).astype(np.float32).reshape(-1, n_cols)
         self.seed_position = None if seed_position is None else tuple(np.asarray(seed_position, float) + shift)
 
     # --- shape queries -----------------------------------------------------------
@@ -206,10 +214,24 @@ class PolygonGeometrySpec(GeometrySpec):
         gx, gy = np.meshgrid(xs, ys)
         return np.column_stack([gx.ravel(), gy.ravel()])
 
+    def _sure_clearance(self, local_points) -> np.ndarray:
+        """A lower bound on wall clearance from the coarse map (0 if unknown or outside)."""
+        index = np.rint((local_points - self._raster_origin) / self._raster_step).astype(int)
+        rows, cols = index[:, 1], index[:, 0]
+        ok = (rows >= 0) & (rows < self._raster.shape[0]) & (cols >= 0) & (cols < self._raster.shape[1])
+        clearance = np.zeros(len(local_points))
+        clearance[ok] = self._raster[rows[ok], cols[ok]]
+        # A point is at most step / sqrt(2) from its map node; a node with less clearance than that may be off.
+        margin = self._raster_step / np.sqrt(2.0)
+        return np.where(clearance > margin, clearance - margin, 0.0)
+
     def _fits(self, local_points, radii) -> np.ndarray:
         """Whether a disc of each radius sits wholly inside (past the opening: within its span)."""
         local_points = np.asarray(local_points, float).reshape(-1, 2)
         radii = np.broadcast_to(np.asarray(radii, float), (len(local_points),))
+        sure = self._sure_clearance(local_points) >= radii
+        if np.all(sure):
+            return sure
         clear = self.wall_distance(local_points) >= radii
         past = local_points[:, 1] > self._open_end_y
         in_span = (local_points[:, 0] >= self._mouth_x[0] + radii) & (local_points[:, 0] <= self._mouth_x[1] - radii)
@@ -249,10 +271,12 @@ class PolygonGeometrySpec(GeometrySpec):
         local = layout.to_local_points(positions)
         radii = np.broadcast_to(np.asarray(radii, float), (len(local),))
         # A segment centre through a wall (before the opening) is a physics failure.
-        above = local[:, 1] <= self._open_end_y
-        escaped = above & ~self.contains(local) & (self.wall_distance(local) > 0.25 * radii)
-        if np.any(escaped):
-            return True
+        above = (local[:, 1] <= self._open_end_y) & (self._sure_clearance(local) <= 0.0)
+        if np.any(above):
+            check = np.flatnonzero(above)
+            escaped = ~self.contains(local[check]) & (self.wall_distance(local[check]) > 0.25 * radii[check])
+            if np.any(escaped):
+                return True
         return self.has_exited(positions, radii, layout, open_end_y=self.open_end_y, margin=0.25)
 
     def interior_mask(self, layout: GeometryLayout, shape: tuple[int, int], offset: float = 0.0) -> np.ndarray:

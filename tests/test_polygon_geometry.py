@@ -1,0 +1,138 @@
+"""PolygonGeometrySpec: a device of any outline (custom-geometry step 1)."""
+from types import SimpleNamespace
+
+import numpy as np
+import pymunk
+import pytest
+
+from SyMBac.physics.microfluidic_geometry import GeometryLayout
+from SyMBac.physics.polygon_geometry import PolygonGeometrySpec, points_in_polygon
+
+# A wide, shallow box (family-machine-like): 200 px wide, 80 px deep, open along the bottom.
+BOX = [(-100, 80), (-100, 0), (100, 0), (100, 80)]
+# A narrow wedge with its apex at the closed end: tests a sharp corner.
+CRYPT = [(-60, 120), (0, 0), (60, 120)]
+# A crypt as used: a triangle pointing down, open at its cut-off tip.
+FUNNEL = [(-12, 140), (-80, 0), (80, 0), (12, 140)]
+
+
+def _spec(wall=BOX, **kwargs):
+    spec = PolygonGeometrySpec(wall, **kwargs)
+    return spec, GeometryLayout(spec)
+
+
+def _world(layout, *points):
+    return layout.to_world_points(np.array(points, dtype=float))
+
+
+@pytest.mark.parametrize("wall, message", [
+    ([(0, 0), (10, 10)], "at least 3"),
+    ([(-10, 50), (0, 0), (10, 40)], "share one y"),
+    ([(-10, 50), (0, 60), (10, 50)], "lowest edge"),
+    ([(-10, 50), (10, 0), (-10, 0), (10, 50)], "crosses itself"),
+])
+def test_bad_outlines_are_rejected(wall, message):
+    with pytest.raises(ValueError, match=message):
+        PolygonGeometrySpec(wall)
+
+
+def test_local_frame_puts_the_closed_end_at_zero_and_centres_the_opening():
+    spec = PolygonGeometrySpec([(x + 500, y + 300) for x, y in BOX])
+    assert spec.wall[:, 1].min() == 0.0
+    assert spec.mouth_x == (-100.0, 100.0)
+    assert spec.open_end_y == 80.0
+
+
+def test_winding_direction_does_not_matter():
+    a, b = PolygonGeometrySpec(BOX), PolygonGeometrySpec(BOX[::-1])
+    assert np.allclose(sorted(map(tuple, a._normals)), sorted(map(tuple, b._normals)))
+    assert np.allclose(a._normals[1], [0, -1])  # the top wall faces up, away from the interior
+
+
+def test_points_in_polygon_and_wall_distance():
+    spec, _ = _spec()
+    inside = spec.contains([(0, 40), (99, 1), (0, -1), (101, 40)])
+    assert inside.tolist() == [True, True, False, False]
+    assert np.allclose(spec.wall_distance([(0, 40), (90, 40), (0, 79)]), [40, 10, 79])
+
+
+def test_walls_sit_outside_the_outline():
+    spec, layout = _spec(wall_thickness=10.0)
+    space = pymunk.Space()
+    spec.build(space, layout)
+    for point, distance in [((0, 30), 30), ((-95, 40), 5), ((0, 5), 5)]:
+        hit = space.point_query_nearest(tuple(_world(layout, point)[0]), 1000, pymunk.ShapeFilter())
+        assert hit.distance == pytest.approx(distance, abs=1e-6)
+
+
+def test_interior_mask_matches_the_outline():
+    spec, layout = _spec(CRYPT)
+    shape = (int(layout.preview_shape[0]) + 20, int(layout.preview_shape[1]) + 20)
+    mask = spec.interior_mask(layout, shape, offset=10)
+    rows, cols = np.nonzero(mask)
+    world = np.column_stack([cols - 10.0, rows - 10.0])
+    assert np.all(points_in_polygon(layout.to_local_points(world), spec.wall))
+    assert mask.sum() == pytest.approx(0.5 * 120 * 120, rel=0.03)  # triangle area
+
+
+def test_positions_within_bounds_needs_room_for_the_radius():
+    spec, layout = _spec()
+    assert spec.positions_within_bounds(_world(layout, (0, 40), (85, 40)), [5, 5], layout, enforce_open_end_cap=False)
+    assert not spec.positions_within_bounds(_world(layout, (0, 40), (97, 40)), [5, 5], layout,
+                                            enforce_open_end_cap=False)
+    # Past the opening, only the opening's width limits a segment.
+    assert spec.positions_within_bounds(_world(layout, (0, 90)), [5], layout, enforce_open_end_cap=False)
+    assert not spec.positions_within_bounds(_world(layout, (98, 90)), [5], layout, enforce_open_end_cap=False)
+
+
+def test_cell_out_of_bounds_through_a_wall_and_out_of_the_opening():
+    spec, layout = _spec()
+    assert not spec.cell_out_of_bounds(_world(layout, (0, 40)), [5], layout)
+    assert spec.cell_out_of_bounds(_world(layout, (0, 40), (0, -10)), [5, 5], layout)  # through the top
+    assert not spec.cell_out_of_bounds(_world(layout, (0, 75), (0, 95)), [5, 5], layout)  # half out
+    assert spec.cell_out_of_bounds(_world(layout, (0, 95), (0, 100)), [5, 5], layout)  # all out
+
+
+@pytest.mark.parametrize("start, expected", [
+    ((-98, 40), (-94.95, 40)),  # too close to the left wall (pushed 1% past the radius)
+    ((0, -4), (0, 5.05)),       # through the top wall
+    ((99, 90), (95, 90)),    # past the opening, beside it
+    ((0, 40), (0, 40)),      # fine already
+])
+def test_project_body_inside_bounds(start, expected):
+    spec, layout = _spec()
+    body = SimpleNamespace(position=pymunk.Vec2d(*_world(layout, start)[0]), velocity=pymunk.Vec2d(-3.0, -3.0))
+    projected, _, _ = spec.project_body_inside_bounds(body, 5.0, layout)
+    assert projected == (start != expected)
+    assert layout.to_local_point(tuple(body.position)) == pytest.approx(expected)
+
+
+def test_projection_into_a_corner_clears_both_walls():
+    spec, layout = _spec(CRYPT)
+    body = SimpleNamespace(position=pymunk.Vec2d(*_world(layout, (0, 2))[0]))
+    spec.project_body_inside_bounds(body, 5.0, layout)
+    local = np.array(layout.to_local_point(tuple(body.position)))
+    assert spec._fits(local, 5.0)[0]
+
+
+def test_seed_is_near_the_closed_end_with_room_for_a_cell():
+    spec, _ = _spec(CRYPT)
+    x, y = spec.seed_cell_local_position(segment_radius=5.0)
+    assert spec.wall_distance([(x, y)])[0] >= 10.0
+    assert abs(x) < 3.0 and y < 40.0  # just below the apex
+    custom, _ = _spec(CRYPT, seed_position=(0, 100))
+    assert custom.seed_cell_local_position(5.0) == (0.0, 100.0)
+
+
+def test_characteristic_width_is_twice_the_largest_wall_clearance():
+    spec, _ = _spec()
+    assert spec.characteristic_width == pytest.approx(160, rel=0.05)  # 80 deep, open below
+
+
+def test_downward_crypt_opens_at_its_tip():
+    spec, layout = _spec(FUNNEL)
+    assert spec.mouth_x == (-12.0, 12.0) and spec.open_end_y == 140.0
+    x, y = spec.seed_cell_local_position(segment_radius=5.0)
+    assert abs(x) < 3.0 and y < 15.0  # top middle, far from the opening
+    assert spec.cell_out_of_bounds(_world(layout, (0, 150), (0, 160)), [5, 5], layout)  # left through the tip
+    assert not spec.positions_within_bounds(_world(layout, (30, 150)), [5], layout, enforce_open_end_cap=False)

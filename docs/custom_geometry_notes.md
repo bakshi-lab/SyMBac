@@ -1,0 +1,52 @@
+# Custom geometry: working notes
+
+Branch `feat/custom-geometry` (from `main`). Goal: any device outline (family
+machine, crypt, a shape drawn in napari), plus notebooks for the dual channel,
+family device and crypt.
+
+## Plan
+
+1. `PolygonGeometrySpec` from a list of points: walls, inside/outside tests,
+   tests. **Done 2026-12-07.**
+2. Helpers `family_machine` and `crypt`, plus `from_points` to load a drawn
+   outline (scale, napari's (row, col) order).
+3. Simulation runs with cells staying inside.
+4. Rendering, an example script, and the notebooks.
+
+## How it works (step 1)
+
+- `SyMBac/physics/polygon_geometry.py`. It plugs into the existing
+  `GeometrySpec` interface (`microfluidic_geometry.py:86`), so `Simulation`,
+  `Simulator` and the existing geometries are unchanged.
+- **Input:** the inside face of the walls, as an open polyline in simulation
+  pixels (y down). It starts at one end of the opening and ends at the other.
+- **Walls:** one pymunk segment per edge, shifted outwards by the wall
+  thickness so its inner face lies on the outline (same trick as the trench).
+- **Inside tests:** even-odd point-in-polygon; distance to the nearest wall
+  (the opening is not a wall).
+- **Seed:** the highest inside point with at least 2 segment radii of room,
+  nearest the middle. Can be set by hand with `seed_position`.
+
+## Assumptions
+
+- **G1. One opening, a straight horizontal edge at the bottom.** This keeps the
+  existing exit logic (`GeometrySpec.has_exited`). Side or multiple openings
+  would need that generalised.
+- **G2. Crypt shape (user, 2026-12-07):** a triangle pointing down, with the
+  opening at the point: a wide closed chamber at the top that narrows to a
+  small opening at the bottom. It mimics a physiological microenvironment with
+  limited drug penetration. The tip is cut off, so the opening has a width;
+  make it at least one cell wide so cells can leave. This matches SyMBac's
+  orientation (closed end up, opening down), so no flipping is needed.
+- **G2a. No drug field.** SyMBac has no drug or nutrient gradient, so the
+  shape only affects packing and the images. If cells deep in the crypt should
+  grow slower, growth would have to depend on distance from the opening. Not
+  planned; only if asked.
+- **G3. Projection pushes 1% past the radius**, so a cell pushed into a narrow
+  corner settles in a few passes instead of creeping towards it forever.
+- **G4. `characteristic_width`** (sets the Brownian jitter scale) is twice the
+  largest wall clearance inside the shape. For a wide, shallow family device
+  this is about twice the depth.
+- **G5. The dual channel is not a polygon** (two channels plus a septum cells
+  can cross). It stays `DualTrenchGeometrySpec` on `feat/dual-trench`, so its
+  notebook needs that branch merged first.

@@ -4,6 +4,39 @@ Branch `feat/custom-geometry` (from `main`). Goal: any device outline (family
 machine, crypt, a shape drawn in napari), plus notebooks for the dual channel,
 family device and crypt.
 
+## First thing next session (2026-12-08)
+
+**1. Cells in the family machine and crypt turn into spheres.** The user
+watched the step 3 movies (`outputs/custom_geometry/*/movie.mp4`) and doesn't
+think these geometries are modelled well. In the crypt at frame 88, almost
+all 89 cells are round blobs about 1 µm long (width 1 µm); only a few near
+the opening are rods. Real cells shouldn't look like this, and they would
+teach a segmentation model the wrong shapes. Leads to check, in order:
+
+- **Is it ours or SyMBac's?** Run the same cells in SyMBac's own wide box
+  (`box_creator`, e.g. the live-microcolony example) at the same crowding. If
+  they also go round, it's SyMBac's cell physics under pressure, not the
+  polygon geometry.
+- **Squashing vs never growing.** Lengths drop below half the division length
+  (1.5 µm), so cells are being compressed, not just stalled. Check
+  `get_continuous_length` against segment count over a cell's life, and
+  whether division keeps cutting already-short cells.
+- **Growth vs compression.** Growth is scaled by compression^4
+  (`simulation.py`, `cell_growth_rate_updater`), so packed cells stop
+  growing. Try turning that off, or softening it, in a test run.
+- **Pressure.** Compare a wider crypt opening (e.g. 3 µm) and a smaller crypt.
+  If the round cells go away, it's pressure building up behind a narrow exit.
+- **Our boundary code.** Rule out the polygon walls: count how often
+  `positions_within_bounds` rejects moves and how often `cell_out_of_bounds`
+  removes cells, compared with a plain trench. (`project_body_inside_bounds`
+  only runs in the "velocity" and "impulse" Brownian modes, not the default
+  "teleport".)
+- **How we draw them.** The inspection movie draws each segment as a circle,
+  so a 1 µm cell is a few overlapping circles. Check one cell's segment
+  positions to be sure it really is that short and not a drawing artefact.
+
+Don't start rendering (step 4) until this is understood.
+
 ## Plan
 
 1. `PolygonGeometrySpec` from a list of points: walls, inside/outside tests,

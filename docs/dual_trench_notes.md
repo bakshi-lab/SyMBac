@@ -364,6 +364,28 @@ config.
   focus, same brightness). Real ones are higher up, so probably defocused or
   dimmer. Check against raw data.
 
+## Training-image settings (2026-12-07)
+
+- **Septum width per run.** `dual_trench_render.py` draws the septum width
+  from `SEPTUM_RANGE = (0.9, 1.3)` µm once per run (seeded by `SEED`), and
+  prints it and puts it on the gallery. Only the render script does this; the
+  live viewer and movie keep a fixed 1.0 µm.
+- **Fluorescence images.** SyMBac already had fluorescence rendering (PSF modes
+  `simple fluo` and `3d fluo`, from the original 2022 code). The render script
+  now makes a second `Renderer` with a `simple fluo` PSF (NA 1.45, oil n 1.518,
+  0.65 µm) and renders the same frames, so each frame has a phase-contrast and
+  a fluorescence image that share one label mask.
+- **A17. Every cell is fluorescent, in one channel.** Real data use different
+  reporters, loaded at random, so a real fluorescence channel shows only some
+  cells. Per-population channels would need the scene drawn once per
+  population. Not done; ask if needed.
+- **A18. Fluorescence is not histogram matched.** There is no fluorescence
+  sample image, so only camera noise is applied; brightness is not fitted.
+- **Mask difference.** SyMBac's fluorescence path does not clip cells to the
+  device (`renderer.py`, `generate_PC_OPL`), so its own mask keeps 130–300
+  extra pixels per frame: cell ends past the open end and slivers pushed into
+  the outer walls. The script uses the phase-contrast mask for both images.
+
 ## Display notes
 
 - Plots use the user's soft PiYG palette (accessibility): background

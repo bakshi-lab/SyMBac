@@ -2,7 +2,25 @@ import pymunk
 from SyMBac.physics.config import CellConfig
 from SyMBac.physics.segments import CellSegment
 
-class CellJoint(pymunk.PivotJoint):
+
+class _UnpickleWithPymunkInit:
+    """Let pymunk constraint subclasses with their own ``__init__`` be unpickled.
+
+    pymunk restores a constraint by calling ``self.__init__`` with the base
+    class's arguments (bodies, anchors, limits, ...). The joints below take
+    ``(segment_a, segment_b, config)`` instead, so that call fails and a saved
+    ``pymunk.Space`` cannot be loaded. This calls the pymunk base class's
+    ``__init__`` and then restores the saved attributes, as pymunk does.
+    """
+
+    def __setstate__(self, state: dict) -> None:
+        pymunk_base = next(c for c in type(self).__mro__ if c.__module__.startswith("pymunk."))
+        pymunk_base.__init__(self, *(value for _, value in state["init"]))
+        for name, value in state["general"] + state["custom"]:
+            setattr(self, name, value)
+
+
+class CellJoint(_UnpickleWithPymunkInit, pymunk.PivotJoint):
     """Represents a custom PivotJoint connecting two CellSegments.
 
     This joint uses parameters from a CellConfig object to define its
@@ -39,7 +57,7 @@ class CellJoint(pymunk.PivotJoint):
         self.max_force: float = config.PIVOT_JOINT_STIFFNESS
 
 
-class CellRotaryLimitJoint(pymunk.RotaryLimitJoint):
+class CellRotaryLimitJoint(_UnpickleWithPymunkInit, pymunk.RotaryLimitJoint):
     """
     A custom RotaryLimitJoint that uses the configuration from CellConfig.
     """
@@ -54,7 +72,7 @@ class CellRotaryLimitJoint(pymunk.RotaryLimitJoint):
         super().__init__(body_a, body_b, -config.MAX_BEND_ANGLE, config.MAX_BEND_ANGLE)
         self.max_force = config.STIFFNESS
 
-class CellDampedRotarySpring(pymunk.DampedRotarySpring):
+class CellDampedRotarySpring(_UnpickleWithPymunkInit, pymunk.DampedRotarySpring):
     """
     A custom DampedRotarySpring that uses the configuration from CellConfig.
     """

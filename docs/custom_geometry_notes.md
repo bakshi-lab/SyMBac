@@ -78,7 +78,21 @@ Don't start rendering (step 4) until this is understood.
   constructor with pymunk's own arguments, and `CellJoint` (`physics/joints.py`)
   overrides `__init__` with a different signature. Workaround in the script:
   load `cell_timeseries.p` directly and build the device into a fresh
-  `pymunk.Space`. Worth reporting upstream; not fixed (existing code).
+  `pymunk.Space`.
+- **Fixed 2026-12-08** on its own branch `fix/load-sim-dir-pickle` (from
+  `main`). `CellRotaryLimitJoint` and `CellDampedRotarySpring` had the same
+  problem. A small helper class, `_UnpickleWithPymunkInit`, reloads each joint
+  through pymunk's own constructor, then restores the saved attributes;
+  simulations are unchanged. New `tests/test_load_sim_dir.py` (each joint, and
+  a real save then `load_sim_dir` round trip) fails without the fix; full suite
+  passes (94 on `main`). The saved crypt run reloads and keeps stepping.
+  - Pull request on the lab fork: bakshi-lab/SyMBac #1 (open).
+    `bakshi-lab/SyMBac` is a fork of `georgeoshardo/SyMBac`, which has the same
+    bug (identical `joints.py`).
+  - **To decide after the 2026-12-09 meeting:** open the pull request to
+    Georgeos's repo (`gh pr create --repo georgeoshardo/SyMBac --head
+    bakshi-lab:fix/load-sim-dir-pickle`), and whether to keep or close #1.
+  - Once merged into this branch, drop the workaround in `render_device.py`.
 
 ## Plan
 

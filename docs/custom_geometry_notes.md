@@ -4,7 +4,7 @@ Branch `feat/custom-geometry` (from `main`). Goal: any device outline (family
 machine, crypt, a shape drawn in napari), plus notebooks for the dual channel,
 family device and crypt.
 
-## First thing next session (2026-12-08)
+## Round cells: the question (2026-12-07; answered in "Round cells: findings")
 
 **1. Cells in the family machine and crypt turn into spheres.** The user
 watched the step 3 movies (`outputs/custom_geometry/*/movie.mp4`) and doesn't
@@ -36,6 +36,49 @@ teach a segmentation model the wrong shapes. Leads to check, in order:
   positions to be sure it really is that short and not a drawing artefact.
 
 Don't start rendering (step 4) until this is understood.
+
+## Round cells: findings (2026-12-08)
+
+- **What "round" was.** In the 2026-12-07 crypt run each round cell was a
+  collapsed chain: neighbouring segment centres 0.001 µm apart (normal 0.125),
+  first-to-last segment 0.08 µm. The collapse spread with crowding (15% of
+  cells at frame 15, ~80% from frame 75). The oldest cell kept gaining
+  segments (17 to 23) at a fixed 1.1 µm length. The family machine in the same
+  code had 0% collapse, so the polygon walls are not the cause.
+- **Cause: the test cells, not the device.** Those runs used stubby cells
+  (1.0 µm wide, dividing at 3 µm). With SyMBac's E. coli settings (1.1 µm
+  wide, dividing at ~6.65 µm, max_length_std 0.3, width_std 0.05; same as
+  dual-trench species A), the same crypt has ~4% collapsed cells (max 7%),
+  with about 30 cells instead of about 90.
+- **Opening width barely matters.** 1.5 µm and 3 µm openings both give ~4%
+  collapse, so pressure at the exit was not the main cause.
+- **Family machine reshaped** (user, 2026-12-08): a golden-ratio rectangle,
+  deeper than wide, 12 x 19.4 µm, 1 µm top corners. E. coli rods form columns;
+  0% collapse.
+- **Decision (user): E. coli morphology for every device except the dual
+  channel** (which keeps its two species).
+- **Left open:** the ~4% of crypt cells that still collapse. Likely the
+  segment chain folding under load (joints in `physics/joints.py` hold the
+  chain only through the solver's iterations). Options if it matters: more
+  solver iterations (`phys_iters`), or stopping growth of heavily compressed
+  cells. Both are `Simulation` settings, so propose before changing.
+- Runs, movies and summaries: `outputs/custom_geometry/` (see its README).
+
+## Rendering polygon devices (2026-12-08)
+
+- SyMBac's `Renderer` works unchanged for polygon devices: it draws the device
+  from `interior_mask` / `scene_window`, which `PolygonGeometrySpec` provides.
+  Phase contrast, fluorescence (simple fluo) and labels rendered for the family
+  machine and both crypts. Same optics and stand-in "real" image as the dual
+  trench (SyMBac's sample E. coli 100x, tiled to the device size).
+- Script (local, not committed): `outputs/custom_geometry/scripts/render_device.py`.
+- **SyMBac bug found:** `Simulation(load_sim_dir=...)` cannot reload a saved run.
+  Unpickling `space_timeseries.p` fails with `TypeError: CellJoint.__init__()
+  takes 4 positional arguments but 5 were given`: pymunk's unpickling calls the
+  constructor with pymunk's own arguments, and `CellJoint` (`physics/joints.py`)
+  overrides `__init__` with a different signature. Workaround in the script:
+  load `cell_timeseries.p` directly and build the device into a fresh
+  `pymunk.Space`. Worth reporting upstream; not fixed (existing code).
 
 ## Plan
 

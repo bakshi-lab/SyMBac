@@ -81,3 +81,21 @@ def test_cell_pushed_into_an_outer_wall_is_still_clipped():
     edge = spec.width + spec.septum_thickness / 2.0  # outer face of the right channel
     _, mask, _, expanded_mask, _ = _render(spec, layout, edge)
     assert 0 < expanded_mask.sum() < mask.sum()
+
+
+@pytest.mark.parametrize("scale", [1.0, 0.5, 0.0])
+def test_septum_opl_scale_sets_the_septum_between_fluid_and_pdms(scale):
+    spec = DualTrenchGeometrySpec(width=20.0, trench_length=80.0, septum_thickness=10.0, septum_opl_scale=scale)
+    layout = GeometryLayout(spec)
+    *_, no_cells = _render(spec, layout, local_x=-15.0)
+    # No cell sits on the septum, so the cell-free image shows it: one row half-way down, across the septum.
+    row = no_cells[no_cells.shape[0] - 40]
+    values = set(np.round(row, 6))
+    expected = DEVICE + scale * (MEDIA - DEVICE)
+    assert expected in values
+    assert MEDIA in values and DEVICE in values  # the outer PDMS and the channels are unchanged
+
+
+def test_septum_opl_scale_is_checked():
+    with pytest.raises(ValueError, match="septum_opl_scale"):
+        DualTrenchGeometrySpec(width=20.0, trench_length=80.0, septum_thickness=10.0, septum_opl_scale=1.5)

@@ -71,6 +71,12 @@ class DualTrenchGeometrySpec(GeometrySpec):
     exit_fraction : float
         Fraction of a cell's segments that must be beyond the open end before
         it is removed. See :class:`GeometrySpec`.
+    septum_opl_scale : float
+        How strongly the septum shows in phase contrast, from 0 (looks like the fluid
+        in the channels) to 1 (looks like the rest of the PDMS, the default). Real
+        septa are thin, below the diffraction limit, and lighter than the PDMS around
+        them, so they show less than a full-height wall. Rendering only: the physics
+        is unchanged.
 
     Notes
     -----
@@ -87,10 +93,13 @@ class DualTrenchGeometrySpec(GeometrySpec):
         barrier_thickness: float = 10.0,
         arc_samples: int = 50,
         exit_fraction: float = 1.0,
+        septum_opl_scale: float = 1.0,
     ):
         super().__init__(exit_fraction=exit_fraction)
         if septum_thickness <= 0:
             raise ValueError("septum_thickness must be > 0.")
+        if not 0.0 <= septum_opl_scale <= 1.0:
+            raise ValueError("septum_opl_scale must be between 0 and 1.")
         if int(arc_samples) < 2:
             raise ValueError("arc_samples must be >= 2.")
         self.width = float(width)
@@ -98,6 +107,7 @@ class DualTrenchGeometrySpec(GeometrySpec):
         self.septum_thickness = float(septum_thickness)
         self.barrier_thickness = float(barrier_thickness)
         self.arc_samples = int(arc_samples)
+        self.septum_opl_scale = float(septum_opl_scale)
         # Largest cap radius whose septum-side end stays clear of the other channel:
         # vertex distance + radius <= w/2 + s (channel centre to the far septum face).
         cos_half = np.cos(np.pi / (2 * self.arc_samples))
@@ -256,15 +266,22 @@ class DualTrenchGeometrySpec(GeometrySpec):
         to the open end. The device itself is still drawn from :meth:`interior_mask`, so
         the septum keeps its PDMS appearance underneath the cell.
         """
+        return self.interior_mask(layout, shape, offset) | self.septum_mask(layout, shape, offset)
+
+    def septum_mask(self, layout: GeometryLayout, shape: tuple[int, int], offset: float = 0.0) -> np.ndarray:
+        """The septum strip, from the start of the straight walls (local y = width / 2) to the open end.
+
+        The renderer draws these pixels with ``septum_opl_scale`` of the PDMS contrast
+        (see ``Renderer.generate_PC_OPL``).
+        """
         rows = np.arange(int(shape[0]), dtype=np.float64)
         cols = np.arange(int(shape[1]), dtype=np.float64)
         local_y = rows - float(offset) - layout.world_offset[1]
         local_x = cols - float(offset) - layout.world_offset[0]
         grid_x, grid_y = np.meshgrid(local_x, local_y)
-        septum = (np.abs(grid_x) <= self.septum_thickness / 2.0) & (grid_y >= self.inner_half_width) & (
+        return (np.abs(grid_x) <= self.septum_thickness / 2.0) & (grid_y >= self.inner_half_width) & (
             grid_y <= self.open_end_y
         )
-        return self.interior_mask(layout, shape, offset) | septum
 
     def scene_window(self, layout: GeometryLayout, offset: float = 0.0) -> tuple[int, int, int, int]:
         """Rows from the closed-end apexes to the wall ends; columns across both outer walls."""

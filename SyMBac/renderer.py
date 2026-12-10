@@ -947,6 +947,12 @@ class Renderer:
                 # (where cells are composited) and ``media_multiplier`` everything else.
                 test_scene = np.zeros(scene.shape) + media_multiplier
                 test_scene[interior] = device_multiplier
+                # A geometry may draw part of its structure fainter than the rest of the PDMS
+                # (the dual-trench septum): between the fluid (0) and the PDMS (1).
+                structure_scale = float(getattr(geometry_spec, "septum_opl_scale", 1.0))
+                if structure_scale != 1.0:
+                    septum = geometry_spec.septum_mask(geometry_layout, scene.shape, offset) & ~interior
+                    test_scene[septum] = device_multiplier + structure_scale * (media_multiplier - device_multiplier)
             no_cells = copy.deepcopy(test_scene)
 
             test_scene += scene * cell_multiplier

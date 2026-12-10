@@ -407,10 +407,101 @@ def crypt(top_width: float, depth: float, opening_width: float, *, pix_mic_conv:
     """
     if not 0 < opening_width < top_width:
         raise ValueError("opening_width must be positive and narrower than top_width.")
+    return _trapezoid(top_width, depth, opening_width, pix_mic_conv, resize_amount, corner_radius, **kwargs)
+
+
+def inverted_crypt(top_width: float, depth: float, opening_width: float, *, pix_mic_conv: float,
+                   resize_amount: float, corner_radius: float = 0.0, **kwargs) -> PolygonGeometrySpec:
+    """A crypt upside down: a narrow closed top widening to a wide opening at the bottom.
+
+    Parameters
+    ----------
+    top_width : float
+        Inside width of the closed top, in µm. Make it at least one cell wide.
+    depth : float
+        Distance from the closed top to the opening, in µm.
+    opening_width : float
+        Width of the opening, in µm; wider than ``top_width``.
+    pix_mic_conv, resize_amount : float
+        As passed to ``Simulation``.
+    corner_radius : float
+        Radius of the two top corners, in µm (0 = sharp).
+    **kwargs
+        Passed to :class:`PolygonGeometrySpec`.
+    """
+    if not 0 < top_width < opening_width:
+        raise ValueError("top_width must be positive and narrower than opening_width.")
+    return _trapezoid(top_width, depth, opening_width, pix_mic_conv, resize_amount, corner_radius, **kwargs)
+
+
+def _trapezoid(top_width, depth, opening_width, pix_mic_conv, resize_amount, corner_radius, **kwargs):
+    """Closed top of ``top_width``, open bottom of ``opening_width``, straight sides (sizes in µm)."""
     s = _px_per_um(pix_mic_conv, resize_amount)
     t, o, d = 0.5 * top_width * s, 0.5 * opening_width * s, depth * s
     wall = _with_rounded_corners([(-o, d), (-t, 0), (t, 0), (o, d)], corner_radius * s)
     return PolygonGeometrySpec(wall, **kwargs)
+
+
+def bulb(diameter: float, opening_width: float, *, pix_mic_conv: float, resize_amount: float,
+         n_points: int = 64, **kwargs) -> PolygonGeometrySpec:
+    """A circular chamber with an opening at the bottom.
+
+    The opening is the chord of width ``opening_width`` at the bottom of the circle: the wall
+    is the rest of the circle, from one end of that chord round the top to the other.
+
+    Parameters
+    ----------
+    diameter : float
+        Inside diameter of the chamber, in µm.
+    opening_width : float
+        Width of the opening, in µm; narrower than ``diameter``. Make it at least one cell wide.
+    pix_mic_conv, resize_amount : float
+        As passed to ``Simulation``.
+    n_points : int
+        Points along the circle (the wall is a polygon through them).
+    **kwargs
+        Passed to :class:`PolygonGeometrySpec`.
+    """
+    if not 0 < opening_width < diameter:
+        raise ValueError("opening_width must be positive and narrower than diameter.")
+    s = _px_per_um(pix_mic_conv, resize_amount)
+    r, o = 0.5 * diameter * s, 0.5 * opening_width * s
+    half = np.arcsin(o / r)  # half the angle the opening takes up, seen from the centre
+    # Angle a gives the point (-r sin a, r + r cos a), y down: a = 0 is the bottom of the circle,
+    # a = pi the top. From a = half (left end of the opening) round the top to the right end.
+    angles = np.linspace(half, 2 * np.pi - half, n_points)
+    wall = np.column_stack([-r * np.sin(angles), r + r * np.cos(angles)])
+    wall[[0, -1], 1] = wall[[0, -1], 1].mean()  # the opening is exactly level
+    return PolygonGeometrySpec(wall, **kwargs)
+
+
+#: The canonical devices and their default sizes, in µm. ``canonical_device`` builds one.
+CANONICAL_DEVICES = {
+    "family_machine": (family_machine, dict(width=12.0, depth=12.0 * (1 + 5 ** 0.5) / 2, corner_radius=1.0)),
+    "crypt": (crypt, dict(top_width=16.0, depth=12.0, opening_width=1.5, corner_radius=1.0)),
+    "inverted_crypt": (inverted_crypt, dict(top_width=1.5, depth=12.0, opening_width=16.0, corner_radius=0.5)),
+    "bulb": (bulb, dict(diameter=15.0, opening_width=3.0)),
+}
+
+
+def canonical_device(name: str, *, pix_mic_conv: float, resize_amount: float, **overrides) -> PolygonGeometrySpec:
+    """One of the canonical devices, with its default sizes unless overridden.
+
+    Parameters
+    ----------
+    name : str
+        A key of :data:`CANONICAL_DEVICES`: ``"family_machine"`` (12 x 19.4 µm, golden ratio),
+        ``"crypt"`` (16 µm top, 12 µm deep, 1.5 µm opening), ``"inverted_crypt"`` (1.5 µm top,
+        12 µm deep, 16 µm opening) or ``"bulb"`` (15 µm across, 3 µm opening).
+    pix_mic_conv, resize_amount : float
+        As passed to ``Simulation``.
+    **overrides
+        Sizes (in µm) or :class:`PolygonGeometrySpec` arguments to change.
+    """
+    if name not in CANONICAL_DEVICES:
+        raise ValueError(f"unknown device {name!r}; choose from {sorted(CANONICAL_DEVICES)}.")
+    helper, defaults = CANONICAL_DEVICES[name]
+    return helper(**{**defaults, **overrides}, pix_mic_conv=pix_mic_conv, resize_amount=resize_amount)
 
 
 # --- Outlines drawn by hand (e.g. a napari Shapes layer) ---------------------------------

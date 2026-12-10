@@ -89,10 +89,93 @@ Don't start rendering (step 4) until this is understood.
   - Pull request on the lab fork: bakshi-lab/SyMBac #1 (open).
     `bakshi-lab/SyMBac` is a fork of `georgeoshardo/SyMBac`, which has the same
     bug (identical `joints.py`).
-  - **To decide after the 2026-12-09 meeting:** open the pull request to
-    Georgeos's repo (`gh pr create --repo georgeoshardo/SyMBac --head
-    bakshi-lab:fix/load-sim-dir-pickle`), and whether to keep or close #1.
+  - **Upstream (2026-12-10):** Georgeos already has an open pull request for the
+    same bug, georgeoshardo/SyMBac #62 (`fix/persistence-live-cancel`, since
+    July; it also passes our tests). So no separate upstream pull request; on
+    hold while the user checks with Georgeos. #1 is ready to merge on the lab
+    fork. If both merge, syncing the fork conflicts in `joints.py`: keep
+    upstream's version.
   - Once merged into this branch, drop the workaround in `render_device.py`.
+
+## Optics, septum, halo and canonical devices (2026-12-10)
+
+From the 9 Dec meeting: compare synthetic and real images before any geometry pull
+request (on hold until then).
+
+- **Which lens we rendered with.** Every render so far used SyMBac's 100x example
+  optics (NA 1.2, n 1.3, λ 0.75 µm, Ph3, 0.065 µm/px) matched to its sample image.
+  Erez's data (NAS2 `rl627`, e.g. `20241030_exit_dyn_and_balanced_growth.nd2`) was
+  taken with a **Nikon Plan Apo λ 40x Ph2 DM, NA 0.95, air**, 1.5x zoom,
+  **0.108 µm/px** (ND2 metadata). Higher NA and finer pixels are why our cells look
+  too crisp. SyMBac has no optics presets, so "Erez's optics" here means
+  `PSF_generator(NA=0.95, n=1.0, condenser="Ph2", pix_mic_conv=0.108)` and a
+  `Simulation` at `pix_mic_conv=0.108`. The ND2's phase-contrast wavelength is
+  unclear (its metadata lists a 475/20 filter and 705 nm), so λ was fitted.
+- **Gotcha:** `Renderer.render_synthetic` rebuilds the phase-contrast PSF with its
+  own `sigma` argument (default 8.85), so the `apo_sigma` given to `PSF_generator`
+  is ignored there. Fit and set `sigma`. Our earlier renders also used
+  `defocus=3` by default.
+
+### Septum contrast (feat/dual-trench)
+
+- New `DualTrenchGeometrySpec(..., septum_opl_scale=1.0)` and `septum_mask()`. The
+  renderer draws septum pixels at `fluid + septum_opl_scale * (PDMS - fluid)`:
+  1 = the current look (full PDMS), 0 = invisible. Rendering only; physics
+  unchanged. Tests in `tests/test_dual_trench_render.py`; full suite 180 passed.
+- **Assumption S1:** the real septum shows less than the PDMS around it because it
+  is thinner than the diffraction limit and lower than the chamber walls; a single
+  OPL scale stands in for both. Not a height model.
+- Sweep (1, 0.5, 0.25, 0.1) next to a real dual trench (Erez, position 0,
+  frame 150): `outputs/dual_trench/images/2026-12-10_septum-opl-sweep.png`. In
+  the real trench the septum is barely visible; **0.1-0.25 looks closest**
+  (the user picks).
+- Committed on feat/dual-trench (423e449, not pushed).
+
+### Halo fit (todo from `project plans/2026-12-09_tracking-benchmark-and-halo.md`)
+
+- Grid: condenser Ph1-Ph3, λ 0.475 / 0.65 µm, `sigma` 2-20, defocus 0-6, on an
+  empty real trench, intensity along the trench axis over the 15 µm above the
+  mouth (z-scored, up to 1 µm shift allowed). Table:
+  `outputs/dual_trench/real_data/halo_fit.csv`; figure:
+  `outputs/dual_trench/images/2026-12-10_halo-fit_profiles.png`.
+- **It cannot match.** Every setting scores 0.79-0.85 (1 = no relation). The real
+  profile has evenly spaced bright bands over the bottom ~12 µm, also across the
+  PDMS between trenches, and a bright band ~2 µm above the dark main channel.
+  The synthetic profile is flat. The cause is structural: SyMBac draws no main
+  channel. The trench sits at the bottom edge of the image, so there is no
+  edge for the PSF to ring from. `render_synthetic`'s `halo_*` arguments are a
+  vertical intensity ramp, not this.
+- **Next (needs a go-ahead):** draw the main channel as fluid below the mouth in
+  the OPL image (a geometry-provided region, like the septum mask), then refit.
+  Until then, the best score (Ph3, λ 0.65, sigma 2, defocus 6) is the setting
+  that looks closest; the objective's own ring (Ph2) with large `sigma` rings
+  strongly, unlike the real image (`..._septum-opl-sweep_Ph2.png`).
+
+### Canonical devices (feat/custom-geometry)
+
+- New helpers `bulb(diameter, opening_width)` and `inverted_crypt(top_width, depth,
+  opening_width)`, and `canonical_device(name)` with defaults in µm
+  (`CANONICAL_DEVICES`): family machine 12 x 19.4 (1 µm corners), crypt 16 top /
+  12 deep / 1.5 opening (1 µm corners), inverted crypt 1.5 top / 12 deep / 16
+  opening (0.5 µm corners), bulb 15 across / 3 opening. Inverted bulb dropped
+  (user, 2026-12-10). Tests in `tests/test_polygon_geometry.py`; full suite 125
+  passed. Figure: `outputs/custom_geometry/images/2026-12-10_canonical-outlines.png`.
+- **G8. Bulb opening** is the chord of the circle at the bottom, no neck: the
+  wall is the rest of the circle.
+- **G9. The crypt's corner rounding** trims its widest point to 14.5 µm (nominal 16).
+
+### Collapse vs chamber size and shape (in progress)
+
+- `outputs/custom_geometry/scripts/collapse_sweep.py`: same settings and collapse
+  measure as 8 Dec (E. coli, one seed cell, 150 frames, phys_iters 15; collapsed =
+  first and last segment < 0.3 µm apart; mean and max over the second half).
+  Family machines keep the canonical depth (19.4 µm) and change width only.
+  Results: `outputs/custom_geometry/simulations/2026-12-10_collapse-sweep/`.
+- **G10.** "Areas 50-5,000 µm²" from the meeting: with a 19.4 µm depth the widths
+  50-250 µm give 970-4,850 µm².
+- So far: crypt 4.1% (max 7.1%; matches 8 Dec), inverted crypt 0%. Run time is
+  the limit, not memory (~300 MB per run): a 50 µm chamber takes ~40 s per
+  frame once full, 100 µm ~90 s and rising. Estimate for 250 µm: ~6-9 hours.
 
 ## Plan
 

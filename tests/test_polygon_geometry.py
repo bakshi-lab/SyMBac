@@ -139,7 +139,9 @@ def test_downward_crypt_opens_at_its_tip():
 
 
 # --- Step 2: helpers in µm and hand-drawn outlines ----------------------------------------
-from SyMBac.physics.polygon_geometry import crypt, family_machine, from_points, load_outline  # noqa: E402
+from SyMBac.physics.polygon_geometry import (  # noqa: E402
+    CANONICAL_DEVICES, bulb, canonical_device, crypt, family_machine, from_points, inverted_crypt, load_outline,
+)
 
 UNITS = dict(pix_mic_conv=0.065, resize_amount=3)  # 46.15 px per µm
 PX = 3 / 0.065
@@ -170,6 +172,41 @@ def test_crypt_points_down_and_opens_at_its_tip():
     assert np.ptp(spec.wall[:, 0]) == pytest.approx(16 * PX)
     with pytest.raises(ValueError, match="opening_width"):
         crypt(16.0, 12.0, 20.0, **UNITS)
+
+
+def test_inverted_crypt_widens_to_its_opening():
+    spec = inverted_crypt(2.0, 12.0, 16.0, **UNITS)
+    assert spec.mouth_x == pytest.approx((-8 * PX, 8 * PX))
+    assert spec.open_end_y == pytest.approx(12 * PX)
+    top = spec.wall[np.isclose(spec.wall[:, 1], 0)]
+    assert np.ptp(top[:, 0]) == pytest.approx(2 * PX)
+    with pytest.raises(ValueError, match="top_width"):
+        inverted_crypt(16.0, 12.0, 2.0, **UNITS)
+
+
+def test_bulb_is_a_circle_open_at_the_bottom():
+    spec = bulb(15.0, 3.0, **UNITS)
+    centre = np.array([0.0, 7.5 * PX])
+    assert np.linalg.norm(spec.wall - centre, axis=1) == pytest.approx(7.5 * PX, rel=5e-3)  # top point set to y = 0
+    assert spec.mouth_x == pytest.approx((-1.5 * PX, 1.5 * PX))
+    assert spec.contains(centre[None])[0]
+    assert spec.open_end_y > 14 * PX  # the opening is near the bottom of the circle
+    with pytest.raises(ValueError, match="opening_width"):
+        bulb(15.0, 20.0, **UNITS)
+
+
+@pytest.mark.parametrize("name", sorted(CANONICAL_DEVICES))
+def test_canonical_devices_build_and_seed_inside(name):
+    spec = canonical_device(name, **UNITS)
+    seed = np.array(spec.seed_cell_local_position(0.55 * PX))
+    assert spec.contains(seed[None])[0]
+    assert spec.mouth_x[0] < spec.mouth_x[1]
+
+
+def test_canonical_device_overrides_and_names():
+    assert np.diff(canonical_device("crypt", opening_width=3.0, **UNITS).mouth_x)[0] == pytest.approx(3 * PX)
+    with pytest.raises(ValueError, match="unknown device"):
+        canonical_device("teapot", **UNITS)
 
 
 def test_from_points_converts_napari_rows_and_cols_to_simulation_pixels():

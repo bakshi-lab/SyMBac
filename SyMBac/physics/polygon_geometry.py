@@ -591,3 +591,121 @@ def from_points(points, *, pix_mic_conv: float, resize_amount: float, points_pix
     wall = um * _px_per_um(pix_mic_conv, resize_amount)
     wall[[0, -1], 1] = wall[[0, -1], 1].mean()
     return PolygonGeometrySpec(wall, **kwargs)
+
+
+# --- Outlines from a CAD design (STL) ----------------------------------------------------
+
+_OPENING_TURNS = {"bottom": 0, "right": 1, "top": 2, "left": 3}  # quarter turns that put the opening at the bottom
+
+
+def outline_from_stl(path, *, z: float | None = None, um_per_unit: float = 1.0, opening_side: str = "bottom",
+                     cut_at: float | None = None, chamber: int | None = None) -> np.ndarray:
+    """Slice an STL design at one height and return the chamber's wall outline in µm.
+
+    Parameters
+    ----------
+    path : str or Path
+        STL of the chamber's inside: the fluid volume, or the raised features of the
+        mould. Not the PDMS block around it. Looked at from above (+z), y up.
+    z : float, optional
+        Height of the slice, in the STL's units. Defaults to the middle of the mesh.
+    um_per_unit : float
+        µm per STL unit: 1.0 for µm, 1000.0 for mm (common for CAD exports).
+    opening_side : {"bottom", "top", "left", "right"}
+        Side of the chamber, as seen from above, where cells leave (into the main channel).
+    cut_at : float, optional
+        Cut the slice this many µm in from its outermost edge on the opening side, to
+        remove a main channel and keep only the chambers. Without it, the chamber's
+        flattest, outermost edge on that side is taken as the opening.
+    chamber : int, optional
+        Which piece to keep when the slice has several (e.g. a row of trenches), counted
+        left to right after turning the opening to the bottom. Defaults to the largest.
+
+    Returns
+    -------
+    numpy.ndarray, shape (N, 2)
+        Open outline as (x, y) in µm with y down: from one end of the opening round the
+        walls to the other, as :func:`from_points` takes with ``order="xy"``.
+
+    Notes
+    -----
+    Needs the optional packages ``trimesh`` and ``shapely`` (``pip install SyMBac[stl]``).
+    """
+    try:
+        import shapely
+        import trimesh
+        from trimesh.intersections import mesh_plane
+    except ImportError as error:
+        raise ImportError("Reading STL files needs trimesh and shapely: pip install trimesh shapely") from error
+    if opening_side not in _OPENING_TURNS:
+        raise ValueError(f"opening_side must be one of {sorted(_OPENING_TURNS)}.")
+
+    mesh = trimesh.load_mesh(path, force="mesh")
+    z_low, z_high = mesh.bounds[:, 2]
+    z = 0.5 * (z_low + z_high) if z is None else float(z)
+    if not z_low < z < z_high:
+        raise ValueError(f"z = {z:g} is outside the design (z from {z_low:g} to {z_high:g}).")
+    lines = mesh_plane(mesh, plane_normal=[0, 0, 1], plane_origin=[0, 0, z])[:, :, :2] * um_per_unit
+    lines = np.round(lines, 4)  # to 0.1 nm, so ends of neighbouring facets meet exactly
+    pieces = list(shapely.polygonize(shapely.linestrings(lines)).geoms)
+    if not pieces:
+        raise ValueError("The slice has no closed outline: is the STL a closed (watertight) solid?")
+    region = shapely.union_all(pieces)
+
+    # Turn so the opening faces down (-y, seen from above), then flip y so it points down.
+    turns = _OPENING_TURNS[opening_side]
+    region = shapely.affinity.rotate(region, -90 * turns, origin=(0, 0))
+    region = shapely.affinity.scale(region, yfact=-1, origin=(0, 0))  # now y down: opening at the largest y
+    min_x, min_y, max_x, max_y = region.bounds
+    if cut_at is not None:
+        if not 0 < cut_at < max_y - min_y:
+            raise ValueError("cut_at must be between 0 and the design's extent towards the opening.")
+        region = region.intersection(shapely.box(min_x - 1, min_y - 1, max_x + 1, max_y - cut_at))
+    parts = sorted(getattr(region, "geoms", [region]), key=lambda p: p.centroid.x)
+    parts = [p for p in parts if p.area > 0]
+    if chamber is None:
+        piece = max(parts, key=lambda p: p.area)
+    elif -len(parts) <= chamber < len(parts):
+        piece = parts[chamber]
+    else:
+        raise ValueError(f"chamber {chamber} doesn't exist: the slice has {len(parts)} pieces.")
+    return _open_at_bottom_edge(np.asarray(piece.exterior.coords)[:-1])
+
+
+def _open_at_bottom_edge(ring) -> np.ndarray:
+    """Open a closed ring (y down) at its lowest flat edge, returning the walls as an open path."""
+    ring = np.asarray(ring, float)
+    bottom = ring[:, 1].max()
+    on_edge = np.isclose(ring[:, 1], bottom, atol=1e-6 * float(np.ptp(ring, axis=0).max()))
+    starts = np.flatnonzero(on_edge & ~np.roll(on_edge, 1))  # first point of each run of bottom points
+    if on_edge.sum() < 2 or len(starts) != 1:
+        raise ValueError("The chamber needs one flat edge on the opening side; give cut_at to make one.")
+    # Walk from the run's last point, round the walls, to the run's first point.
+    walk = np.roll(ring, -int(starts[0]), axis=0)  # the run now comes first
+    n_run = int(on_edge.sum())
+    return np.vstack([walk[n_run - 1:n_run], walk[n_run:], walk[:1]])
+
+
+def from_stl(path, *, pix_mic_conv: float, resize_amount: float, z: float | None = None, um_per_unit: float = 1.0,
+             opening_side: str = "bottom", cut_at: float | None = None, chamber: int | None = None,
+             simplify: float = 0.0, **kwargs) -> PolygonGeometrySpec:
+    """A device from a CAD design (STL), sliced at the height of the cells.
+
+    Parameters
+    ----------
+    path : str or Path
+        STL of the chamber's inside (the fluid volume, or the mould's raised features).
+    pix_mic_conv, resize_amount : float
+        As passed to ``Simulation``.
+    z, um_per_unit, opening_side, cut_at, chamber
+        See :func:`outline_from_stl`.
+    simplify : float
+        Drop wiggles smaller than this, in µm, before building the walls (STL curves are
+        often many short facets).
+    **kwargs
+        Passed to :class:`PolygonGeometrySpec`.
+    """
+    outline = outline_from_stl(path, z=z, um_per_unit=um_per_unit, opening_side=opening_side, cut_at=cut_at,
+                               chamber=chamber)
+    return from_points(outline, pix_mic_conv=pix_mic_conv, resize_amount=resize_amount, points_pix_mic_conv=1.0,
+                       order="xy", simplify=simplify, **kwargs)

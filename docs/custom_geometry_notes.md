@@ -157,8 +157,7 @@ request (on hold until then).
   opening_width)`, and `canonical_device(name)` with defaults in µm
   (`CANONICAL_DEVICES`): family machine 12 x 19.4 (1 µm corners), crypt 16 top /
   12 deep / 1.5 opening (1 µm corners), inverted crypt 1.5 top / 12 deep / 16
-  opening (0.5 µm corners), bulb 15 across / 3 opening. Inverted bulb dropped
-  (user, 2026-12-10). Tests in `tests/test_polygon_geometry.py`; full suite 125
+  opening (0.5 µm corners), bulb 15 across / 3 opening. Tests in `tests/test_polygon_geometry.py`; full suite 125
   passed. Figure: `outputs/custom_geometry/images/2026-12-10_canonical-outlines.png`.
 - **G8. Bulb opening** is the chord of the circle at the bottom, no neck: the
   wall is the rest of the circle.
@@ -270,3 +269,39 @@ request (on hold until then).
 - **G7. Wall thickness stays in pixels** (default 10), also in the µm helpers.
   It only matters for the physics (thicker walls stop fast cells tunnelling);
   the rendered device comes from the outline, not the wall thickness.
+
+## To do: demonstration notebooks (2026-12-15)
+
+Write demonstration notebooks for the new features (custom geometry and canonical devices, dual trench, septum contrast, reloading saved runs) to ship with the PRs. The QC notebooks used so far are working copies in `outputs/qc_notebooks/` and are not for the repo.
+
+## Device outline from an STL file (built 2026-12-16)
+
+Asked for (someone suggested an STL-to-geometry feature); the user said build it now, in the custom-geometry PR.
+
+- `outline_from_stl(path, z=None, um_per_unit=1.0, opening_side="bottom", cut_at=None, chamber=None)` in
+  `SyMBac/physics/polygon_geometry.py`: slices the mesh at height `z` (default: mid-height), joins the slice
+  into polygons (shapely), turns the design so the opening is at the bottom, optionally cuts off the main
+  channel `cut_at` µm in from the opening side, picks one chamber (left to right, default the largest), and
+  opens its lowest flat edge. Returns the open outline in µm, y down.
+- `from_stl(path, *, pix_mic_conv, resize_amount, ..., simplify=0.0, **kwargs)`: the same, passed through
+  `from_points`, so it returns a `PolygonGeometrySpec`.
+- trimesh and shapely are optional: `pip install SyMBac[stl]` (new extra in `pyproject.toml`). Imported inside
+  the function with a clear error if missing. Installed in the laptop's `symbac` env.
+- Tests: `tests/test_stl_geometry.py` (8; skipped without trimesh/shapely). Test solids are extruded by hand
+  (shapely constrained Delaunay for the caps), so no triangulation engine is needed. Full suite: 133 passed.
+- Demo: `outputs/custom_geometry/scripts/stl_demo.py` makes a made-up chip (main channel plus family
+  machine, crypt and bulb) as an STL in mm, reads the crypt back, simulates 60 frames.
+  Figure: `outputs/custom_geometry/images/2026-12-16_stl-demo.png`.
+
+Assumptions (check with a real design):
+
+- **S1.** The STL is the chamber's inside (the fluid volume, or the mould's raised SU-8 features), not
+  the PDMS block. A PDMS block would give the chamber as a hole; not handled.
+- **S2.** One slice height describes the chamber (single-layer design). Multi-height designs (e.g. a deep
+  main channel and shallow trenches) slice differently at different `z`; pick `z` inside the trench layer.
+- **S3.** Slice ends are rounded to 0.1 nm so neighbouring facets join; a real CAD export that isn't
+  watertight may still fail ("no closed outline").
+- **S4.** Curves come as many short facets; use `simplify` (µm) to thin them.
+- **Still to do:** ask Erez for STLs of the canonical designs and the dual trench (decided 16 Dec: keep
+  the canonical sizes as they are until then). Also check whether designs exist as 2D mask files
+  (DXF/GDS), which would skip the slicing.

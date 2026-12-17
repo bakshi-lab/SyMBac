@@ -19,7 +19,7 @@ from joblib import Parallel, delayed
 from tqdm.auto import tqdm
 from skimage import draw
 from skimage.exposure import match_histograms, rescale_intensity
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import distance_transform_edt, gaussian_filter
 from numpy import fft
 from PIL import Image
 from SyMBac.PSF import PSF_generator
@@ -385,7 +385,8 @@ class Renderer:
                          match_noise=False, noise_var=0.001, defocus=3.0,
                          halo_top_intensity=1, halo_bottom_intensity=1,
                          halo_start=0, halo_end=1, random_real_image=None,
-                         edge_floor_opl=0.0, main_channel_um=0.0):
+                         edge_floor_opl=0.0, main_channel_um=0.0, outer_channel_um=0.0,
+                         device_blur_um=0.0):
         """
         Render a single synthetic image with the given parameters.
 
@@ -435,6 +436,17 @@ class Renderer:
             seen at real trench mouths. The channel is cut off again after
             convolution, so the output keeps its shape and alignment.
             0 (default) draws none, as before.
+        outer_channel_um : float
+            Width in µm of fluid drawn each side of the trench outline
+            (phase contrast only), for devices whose narrow cell slot sits in a
+            wider, shallower channel (Luisa's trenches look ~7 µm wide around a
+            1.1 µm slot). Rendering only: cells still meet the physics walls.
+            0 (default) draws none.
+        device_blur_um : float
+            Gaussian sigma in µm applied to the device (fluid and PDMS) but not
+            to the cells, before the PSF (phase contrast only): the device edges
+            sit at another depth from the cells, so they look softer. 0
+            (default) adds no blur.
 
         Returns
         -------
@@ -456,6 +468,11 @@ class Renderer:
             y_border_expansion_coefficient=self.y_border_expansion_coefficient,
             defocus=defocus
         )
+        if "phase" in self.PSF.mode.lower() and (outer_channel_um > 0 or device_blur_um > 0):
+            expanded_scene, expanded_scene_no_cells = self._reshape_device(
+                expanded_scene, expanded_scene_no_cells, media_multiplier, device_multiplier,
+                outer_channel_um, device_blur_um
+            )
 
         # Halo simulation
         def halo_line_profile(length, halo_top, halo_bottom, h_start, h_end):
@@ -590,6 +607,32 @@ class Renderer:
             )
 
         return noisy_img, mask.astype(int)
+
+    def _reshape_device(self, scene, no_cells, pdms, fluid, outer_channel_um, device_blur_um):
+        """Widen the drawn channel and/or blur the device, leaving the cells as they are.
+
+        Parameters
+        ----------
+        scene, no_cells : 2D numpy array
+            The OPL scene with and without cells, from ``generate_PC_OPL``.
+        pdms, fluid : float
+            The PDMS (``media_multiplier``) and fluid (``device_multiplier``) levels.
+        outer_channel_um, device_blur_um : float
+            See ``render_synthetic``.
+
+        Returns
+        -------
+        scene, no_cells : 2D numpy array
+        """
+        px_per_um = self.simulation.resize_amount / self.simulation.pix_mic_conv
+        cells = scene - no_cells
+        device = no_cells.astype(float)
+        if outer_channel_um > 0:
+            near = distance_transform_edt(no_cells != fluid) <= outer_channel_um * px_per_um
+            device[near & (no_cells == pdms)] = fluid
+        if device_blur_um > 0:
+            device = gaussian_filter(device, device_blur_um * px_per_um, mode="nearest")
+        return device + cells, device
 
     def _add_main_channel(self, scene, height_um, fluid, pdms, kernel_size):
         """Append a main channel (fluid) and its far wall (PDMS) below the trench mouth.

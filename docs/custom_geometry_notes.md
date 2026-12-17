@@ -336,3 +336,43 @@ Assumptions (check with a real design):
   three by 0.108/0.065 (`outputs/gallery/scripts/render.py`).
 - The optics comparisons (Erez dual trench, Luisa fit, halo) were run on crushed
   simulations and need re-running.
+
+## PDMS darkness beside the trenches (2026-12-17)
+
+- **Measure:** mean brightness across one whole trench spacing, rows 14-24 µm
+  above the mouth (above the mouth halo), averaged over every trench with cells
+  in a frame, z-scored; difference = mean squared difference from the real
+  profile. Luisa: 3 positions at T10 (before phage), 41 trenches, centred on the
+  cell chain. Erez: T150 P0, 20 trenches. Scripts in
+  `outputs/optics_match/scripts/`: `side_darkness.py` (real profiles),
+  `side_sweep.py`, `shoulder_sweep.py`, `erez_side.py`, `side_figure.py`;
+  figure `outputs/optics_match/images/2026-12-17_side-darkness.png`.
+- **PDMS level:** `media_multiplier` is the PDMS, `device_multiplier` the
+  fluid. A HIGHER `media_multiplier` draws the PDMS DARKER (bigger phase step).
+  75 was far too low for both datasets; 250 fits both (40, tried 16 Dec, went
+  the wrong way).
+- **Luisa's trenches look ~7 µm wide:** the 1 µm cell chain runs down a bright,
+  square-cornered channel ~6.5 µm across, edged by a dark band. No PDMS level or
+  PSF reach (radius 50-200, apo sigma 2-8.85) reproduces it from a 1.1 µm
+  outline. New `render_synthetic(outer_channel_um=3.0)` draws fluid 3 µm each
+  side of the trench outline (rendering only; cells still meet the 1.1 µm
+  physics walls). Likely a two-layer device (narrow deep slot in a wider,
+  shallower channel): to confirm with Luisa's design.
+- **Device edges are softer than the cells:** new
+  `render_synthetic(device_blur_um=...)` blurs fluid + PDMS but not the cells
+  (device edges at another depth from the cells). Best 0.3 µm (Luisa),
+  0.6 µm (Erez).
+- **Result (difference across the spacing):** Luisa 2.72 -> 1.14 with
+  `media_multiplier=250, outer_channel_um=3.0, device_blur_um=0.3` (cell
+  profile unchanged, 0.07). Erez 2.01 -> 0.71 with `media_multiplier=250,
+  device_multiplier=60, device_blur_um=0.6`; his cell profile also improves,
+  1.16 -> 0.85. Tests: `tests/test_renderer_main_channel.py`.
+- **Still off:** real side troughs are broader and sit ~0.5 µm further out
+  than synthetic; real Luisa cells look brighter than synthetic ones in these
+  rows. Not yet re-run: the gallery, which still uses media 75.
+- **Thickness, physics (unconfirmed):** the phase step is
+  (n_PDMS - n_medium) x feature depth, about (1.41 - 1.33) x depth; the bulk
+  PDMS slab lies over both trench and wall, so to first order its thickness
+  cancels. Deeper features -> bigger step -> darker PDMS, until ~a quarter wave
+  (OPL ~0.15 µm, depth ~1.9 µm at 0.6 µm light). So "deeper = darker" is
+  expected, not "thicker slab = darker".

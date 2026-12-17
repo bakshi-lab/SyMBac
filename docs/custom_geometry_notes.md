@@ -145,11 +145,20 @@ request (on hold until then).
   channel. The trench sits at the bottom edge of the image, so there is no
   edge for the PSF to ring from. `render_synthetic`'s `halo_*` arguments are a
   vertical intensity ramp, not this.
-- **Next (needs a go-ahead):** draw the main channel as fluid below the mouth in
-  the OPL image (a geometry-provided region, like the septum mask), then refit.
-  Until then, the best score (Ph3, λ 0.65, sigma 2, defocus 6) is the setting
-  that looks closest; the objective's own ring (Ph2) with large `sigma` rings
-  strongly, unlike the real image (`..._septum-opl-sweep_Ph2.png`).
+- **Done 2026-12-16 (branch `feat/main-channel`):** `render_synthetic(main_channel_um=...)`
+  draws fluid below the mouth across the image, then a PDMS far wall as thick as
+  the PSF kernel, convolves, and cuts both off again (phase contrast only;
+  rendering only, no physics). Combined with the existing ramp
+  (`halo_bottom_intensity=1, halo_top_intensity=0.5`, ramp over the last ~12 µm),
+  the difference from Luisa's real brightness along the trench (last 30 µm, 3
+  positions, z-scored) went 2.56 -> 1.08 (main channel only) -> 0.21. PSF radius
+  50/150/300 made no difference. Script and figure:
+  `outputs/optics_match/scripts/halo_main_channel.py`,
+  `outputs/optics_match/images/2026-12-16_halo_main-channel.png`. Tests:
+  `tests/test_renderer_main_channel.py`.
+- **Next (16 Dec meeting):** treat the halo as part of the PSF (Airy disc) not
+  an added ramp. Darker dual-chamber walls to match Erez's images; find what
+  sets that darkness (side-loading trenches, PDMS thickness).
 
 ### Canonical devices (feat/custom-geometry)
 
@@ -305,3 +314,25 @@ Assumptions (check with a real design):
 - **Still to do:** ask Erez for STLs of the canonical designs and the dual trench (decided 16 Dec: keep
   the canonical sizes as they are until then). Also check whether designs exist as 2D mask files
   (DXF/GDS), which would skip the slicing.
+
+## Crushed ("stubby") cells in full trenches (2026-12-16)
+
+- **Seen:** in single and dual trenches, 42-51% of cells in the last frame were
+  1.1-1.5 µm long, barely longer than wide, while holding 30-40+ segments.
+  Their segments were piled together: packed end to end, the chain telescopes.
+- **Cause:** `Simulation` sets `PIVOT_JOINT_STIFFNESS = 5000 * radius_scale`
+  (the config default is `np.inf`), so the joints that keep segments apart give
+  way under pressure. Not the pixel size (lengths match at 0.065 and 0.108 µm/px
+  over whole runs) and not bending stiffness (`STIFFNESS` x10/x100: identical).
+- **Fix for trenches:** `cell_config_overrides={"PIVOT_JOINT_STIFFNESS": 5000 *
+  radius_scale * 100}` -> crushed cells 0%; dual-trench median length 4.4 µm.
+  Check: `outputs/gallery/scripts/pivot_check.py`.
+- **Not for chambers:** in the crypt the same setting folds cells into hairpins
+  (ends < 0.3 µm apart: 37-49%, vs 3-4% with the default). Chambers never had
+  crushed cells, so they keep the default. Folding in narrowing chambers stays
+  open; next, per the 16 Dec meeting: the gravity parameter.
+- **Also:** the 40x optics fit uses `apo_sigma`, PSF radius and `defocus` in
+  pixels. When simulating at 0.065 µm/px and resampling to 0.108, scale all
+  three by 0.108/0.065 (`outputs/gallery/scripts/render.py`).
+- The optics comparisons (Erez dual trench, Luisa fit, halo) were run on crushed
+  simulations and need re-running.

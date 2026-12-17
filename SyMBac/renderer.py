@@ -385,7 +385,7 @@ class Renderer:
                          match_noise=False, noise_var=0.001, defocus=3.0,
                          halo_top_intensity=1, halo_bottom_intensity=1,
                          halo_start=0, halo_end=1, random_real_image=None,
-                         edge_floor_opl=0.0):
+                         edge_floor_opl=0.0, main_channel_um=0.0):
         """
         Render a single synthetic image with the given parameters.
 
@@ -428,6 +428,13 @@ class Renderer:
         edge_floor_opl : float
             Minimum non-zero OPL floor applied to cell pixels before
             multiplier scaling and convolution.
+        main_channel_um : float
+            Height in µm of a fluid-filled main channel drawn below the
+            trench mouth, across the whole image, before convolution (phase
+            contrast only). Its edge with the trench walls gives the halo
+            seen at real trench mouths. The channel is cut off again after
+            convolution, so the output keeps its shape and alignment.
+            0 (default) draws none, as before.
 
         Returns
         -------
@@ -483,10 +490,18 @@ class Renderer:
         kernel = self.PSF.kernel
         if defocus > 0:
             kernel = gaussian_filter(kernel, defocus, mode="reflect")
+        cut_rows = 0
+        if main_channel_um > 0 and "phase" in self.PSF.mode.lower():
+            expanded_scene, cut_rows = self._add_main_channel(
+                expanded_scene, main_channel_um, fluid=device_multiplier,
+                pdms=media_multiplier, kernel_size=kernel.shape[0]
+            )
         convolved = convolve_rescale(
             expanded_scene, kernel,
             1 / self.simulation.resize_amount, rescale_int=False
         )
+        if cut_rows:
+            convolved = convolved[:-cut_rows]  # back to the scene above the mouth
 
         real_resize, expanded_resized = make_images_same_shape(
             self.real_image, convolved, rescale_int=False
@@ -575,6 +590,29 @@ class Renderer:
             )
 
         return noisy_img, mask.astype(int)
+
+    def _add_main_channel(self, scene, height_um, fluid, pdms, kernel_size):
+        """Append a main channel (fluid) and its far wall (PDMS) below the trench mouth.
+
+        The scene's last row is the trench mouth. Below it go ``height_um`` of
+        fluid across the whole width, then PDMS as thick as the PSF kernel, so
+        the canvas edge stays out of reach of the convolution. Both bands are
+        whole multiples of ``resize_amount`` rows.
+
+        Returns
+        -------
+        scene : 2D numpy array
+            The taller scene.
+        cut_rows : int
+            Rows to remove from the bottom after convolving and downscaling.
+        """
+        r = int(self.simulation.resize_amount)
+        channel = int(round(height_um / self.simulation.pix_mic_conv)) * r
+        wall = int(np.ceil(kernel_size / r)) * r
+        width = scene.shape[1]
+        below = np.vstack([np.full((channel, width), fluid, dtype=scene.dtype),
+                           np.full((wall, width), pdms, dtype=scene.dtype)])
+        return np.vstack([scene, below]), (channel + wall) // r
 
     def generate_test_comparison(self, media_multiplier=75, cell_multiplier=1.7, device_multiplier=29, sigma=8.85,
                                  scene_no=-1, match_fourier=False, match_histogram=True, match_noise=False,

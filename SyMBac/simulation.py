@@ -4,7 +4,7 @@ import pickle
 import tempfile
 from dataclasses import fields, is_dataclass
 from SyMBac._deprecation import _UNSET, _require_provided
-from SyMBac.drawing import draw_scene_from_segments, get_space_size_from_segments
+from SyMBac.drawing import draw_scene_from_segments, get_space_size_from_segments, reshape_cell
 from SyMBac.trench_geometry import  get_trench_segments
 import os
 from tqdm.auto import tqdm
@@ -880,7 +880,7 @@ class Simulation:
             self._geometry_layout = layout
         return spec, layout
 
-    def draw_simulation_OPL(self, label_masks=True, return_output=False):
+    def draw_simulation_OPL(self, label_masks=True, return_output=False, cell_shape=None):
         """
         Draw the optical path length images from the simulation.
 
@@ -888,6 +888,11 @@ class Simulation:
 
         :param bool label_masks: If True, masks are labelled per-cell; if False, binary.
         :param bool return_output: If True, return (OPL_scenes, masks).
+        :param callable cell_shape: Optional. Called with each cell snapshot (it has ``t``, ``ID``, ``length``,
+            ``width``, ...); returns None to draw the cell as simulated, or a dict of
+            :func:`SyMBac.drawing.reshape_cell` arguments (``roundness``, ``width_scale``, ``length_scale``)
+            to change how it is drawn, e.g. rounder ends, or cells rounding up during an infection. Masks
+            follow the drawn shape. The physics is unchanged.
         """
         if not self._loaded_timeseries_uses_segments(getattr(self, "cell_timeseries", [])):
             raise ValueError(
@@ -903,6 +908,11 @@ class Simulation:
         self.cell_timeseries_segments = []
         for frame_snapshots in self.cell_timeseries:
             frame_segments = [snap.to_segment_dict() for snap in frame_snapshots]
+            if cell_shape is not None:
+                for snap, seg in zip(frame_snapshots, frame_segments):
+                    shape = cell_shape(snap)
+                    if shape:
+                        seg["positions"], seg["radii"] = reshape_cell(seg["positions"], seg["radii"], **shape)
             self.cell_timeseries_segments.append(frame_segments)
 
         space_size = get_space_size_from_segments(self.cell_timeseries_segments, self.offset)

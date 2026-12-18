@@ -188,6 +188,76 @@ def convert_to_3D(cell):
     cells_3D[cells_3D.shape[0]//2:,:, :] = cells_3D[:cells_3D.shape[0]//2,:, :][::-1]
     return cells_3D
 
+def _along(points, s, at):
+    """Points at arc positions ``at`` on the polyline ``points`` (arc positions ``s``), extended straight past
+    either end along the end segment's direction."""
+    out = np.empty((len(at), 2))
+    for k in range(2):
+        out[:, k] = np.interp(at, s, points[:, k])
+    for end, (i, j) in ((at < s[0], (0, 1)), (at > s[-1], (-1, -2))):
+        if np.any(end):
+            step = points[i] - points[j]
+            norm = np.linalg.norm(step)
+            direction = step / norm if norm > 0 else np.array([1.0, 0.0])
+            out[end] = points[i] + np.outer(np.abs(at[end] - s[i]), direction)
+    return out
+
+
+def reshape_cell(positions, radii, roundness=0.0, width_scale=1.0, length_scale=1.0):
+    """Change a cell's drawn outline: rounder ends, wider or shorter, keeping its centreline.
+
+    A segment-chain cell is a capsule (a cylinder with hemispherical caps). This redraws it as a denser chain
+    whose outline blends from that capsule (``roundness`` 0) to an ellipse with the same length and width
+    (``roundness`` 1). Spheres of radius b * sqrt(1 - x^2 / (a^2 - b^2)), centred on the long axis at x,
+    |x| <= (a^2 - b^2) / a, trace exactly the ellipse with half-length a and half-width b. Any narrowing along
+    the cell (a septum) is kept. Only the drawing changes, not the physics.
+
+    Parameters
+    ----------
+    positions : np.ndarray
+        (N, 2) segment centres along the cell, in order.
+    radii : np.ndarray
+        (N,) segment radii.
+    roundness : float
+        0 = capsule (unchanged), 1 = ellipse. Between: a blend of the two.
+    width_scale : float
+        Multiplies the width.
+    length_scale : float
+        Multiplies the length (end to end). A cell made shorter than it is wide becomes a sphere.
+
+    Returns
+    -------
+    positions, radii : np.ndarray
+        The new chain, (M, 2) and (M,).
+    """
+    positions = np.asarray(positions, dtype=float)
+    radii = np.asarray(radii, dtype=float)
+    if not 0 <= roundness <= 1:
+        raise ValueError("roundness must be between 0 and 1")
+    if width_scale <= 0 or length_scale <= 0:
+        raise ValueError("width_scale and length_scale must be positive")
+    if len(positions) == 0:
+        return positions, radii
+    big = float(radii.max())
+    s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(positions, axis=0), axis=1))])
+    half_span = s[-1] / 2
+    b = big * width_scale
+    a = max((half_span + big) * length_scale, b)  # half-length, end to end
+    h = a - b  # half-span of the capsule's centres
+    if h <= 1e-9 or len(positions) == 1:  # a sphere
+        centre = _along(positions, s, np.array([half_span]))
+        return centre, np.array([b])
+    n = max(3, int(np.ceil(2 * h / (0.25 * b))) + 1) | 1  # odd, so one sphere sits at the middle
+    x = np.linspace(-h, h, n)  # along the cell, from its middle
+    x_ellipse = x * (a + b) / a  # spans +-(a^2 - b^2) / a
+    r_ellipse = b * np.sqrt(np.clip(1 - x_ellipse ** 2 / (a * a - b * b), 0, None))
+    x_new = (1 - roundness) * x + roundness * x_ellipse
+    r_new = (1 - roundness) * b + roundness * r_ellipse
+    on_old = half_span + x_new  # distance along the original chain from its middle, so bends are kept
+    pinch = np.interp(on_old, s, radii / big)  # narrowing at a septum
+    return _along(positions, s, on_old), r_new * pinch
+
+
 def draw_scene_from_segments(cells_segment_data, space_size, offset, label_masks, cell_texture=False):
     """
     Draw an OPL scene and mask from segment chain data.

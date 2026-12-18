@@ -386,7 +386,7 @@ class Renderer:
                          halo_top_intensity=1, halo_bottom_intensity=1,
                          halo_start=0, halo_end=1, random_real_image=None,
                          edge_floor_opl=0.0, main_channel_um=0.0, outer_channel_um=0.0,
-                         device_blur_um=0.0):
+                         device_blur_um=0.0, outer_channel_level=1.0):
         """
         Render a single synthetic image with the given parameters.
 
@@ -442,6 +442,11 @@ class Renderer:
             wider, shallower channel (Luisa's trenches look ~7 µm wide around a
             1.1 µm slot). Rendering only: cells still meet the physics walls.
             0 (default) draws none.
+        outer_channel_level : float
+            Optical level of that wider channel, from the PDMS's (0) to the
+            trench fluid's (1, default). A shallow channel adds little optical
+            path, so it looks close to the PDMS: Luisa's is ~1.0-1.1x the PDMS
+            brightness, which a level near 0 gives; 1 drew it 3.4x too bright.
         device_blur_um : float
             Gaussian sigma in µm applied to the device (fluid and PDMS) but not
             to the cells, before the PSF (phase contrast only): the device edges
@@ -471,7 +476,7 @@ class Renderer:
         if "phase" in self.PSF.mode.lower() and (outer_channel_um > 0 or device_blur_um > 0):
             expanded_scene, expanded_scene_no_cells = self._reshape_device(
                 expanded_scene, expanded_scene_no_cells, media_multiplier, device_multiplier,
-                outer_channel_um, device_blur_um
+                outer_channel_um, device_blur_um, outer_channel_level
             )
 
         # Halo simulation
@@ -608,7 +613,8 @@ class Renderer:
 
         return noisy_img, mask.astype(int)
 
-    def _reshape_device(self, scene, no_cells, pdms, fluid, outer_channel_um, device_blur_um):
+    def _reshape_device(self, scene, no_cells, pdms, fluid, outer_channel_um, device_blur_um,
+                        outer_channel_level=1.0):
         """Widen the drawn channel and/or blur the device, leaving the cells as they are.
 
         Parameters
@@ -617,7 +623,7 @@ class Renderer:
             The OPL scene with and without cells, from ``generate_PC_OPL``.
         pdms, fluid : float
             The PDMS (``media_multiplier``) and fluid (``device_multiplier``) levels.
-        outer_channel_um, device_blur_um : float
+        outer_channel_um, device_blur_um, outer_channel_level : float
             See ``render_synthetic``.
 
         Returns
@@ -629,7 +635,7 @@ class Renderer:
         device = no_cells.astype(float)
         if outer_channel_um > 0:
             near = distance_transform_edt(no_cells != fluid) <= outer_channel_um * px_per_um
-            device[near & (no_cells == pdms)] = fluid
+            device[near & (no_cells == pdms)] = pdms + outer_channel_level * (fluid - pdms)
         if device_blur_um > 0:
             device = gaussian_filter(device, device_blur_um * px_per_um, mode="nearest")
         return device + cells, device

@@ -2,6 +2,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from SyMBac.renderer import Renderer
 
@@ -56,3 +57,15 @@ def test_device_blur_softens_the_device_not_the_cells():
         scene, no_cells, pdms=75.0, fluid=100.0, outer_channel_um=0.0, device_blur_um=1.0)
     assert 75.0 < out_no_cells[5, 18] < 100.0  # the wall edge is now in between
     np.testing.assert_allclose(out - out_no_cells, scene - no_cells)
+
+
+
+@pytest.mark.parametrize("level, expected", [(0.0, 75.0), (0.4, 85.0), (1.0, 100.0)])
+def test_outer_channel_level_sets_its_brightness_between_pdms_and_fluid(level, expected):
+    scene, no_cells = _device_scene()
+    out, out_no_cells = _renderer(pix_mic_conv=1.0, resize_amount=1)._reshape_device(
+        scene, no_cells, pdms=75.0, fluid=100.0, outer_channel_um=4.0, device_blur_um=0.0,
+        outer_channel_level=level)
+    assert (out_no_cells[:, 15:19] == expected).all() and (out_no_cells[:, 22:26] == expected).all()  # wide channel
+    assert (out_no_cells[:, 19:22] == 100.0).all()  # the slot itself stays fluid
+    np.testing.assert_array_equal(out - out_no_cells, scene - no_cells)

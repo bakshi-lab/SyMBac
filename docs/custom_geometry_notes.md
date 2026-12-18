@@ -326,14 +326,14 @@ Assumptions (check with a real design):
   over whole runs) and not bending stiffness (`STIFFNESS` x10/x100: identical).
 - **Fix for trenches:** `cell_config_overrides={"PIVOT_JOINT_STIFFNESS": 5000 *
   radius_scale * 100}` -> crushed cells 0%; dual-trench median length 4.4 µm.
-  Check: `outputs/gallery/scripts/pivot_check.py`.
+  Check: `outputs/2026-12-16_gallery/scripts/pivot_check.py`.
 - **Not for chambers:** in the crypt the same setting folds cells into hairpins
   (ends < 0.3 µm apart: 37-49%, vs 3-4% with the default). Chambers never had
   crushed cells, so they keep the default. Folding in narrowing chambers stays
   open; next, per the 16 Dec meeting: the gravity parameter.
 - **Also:** the 40x optics fit uses `apo_sigma`, PSF radius and `defocus` in
   pixels. When simulating at 0.065 µm/px and resampling to 0.108, scale all
-  three by 0.108/0.065 (`outputs/gallery/scripts/render.py`).
+  three by 0.108/0.065 (`outputs/2026-12-16_gallery/scripts/render.py`).
 - The optics comparisons (Erez dual trench, Luisa fit, halo) were run on crushed
   simulations and need re-running.
 
@@ -376,3 +376,83 @@ Assumptions (check with a real design):
   cancels. Deeper features -> bigger step -> darker PDMS, until ~a quarter wave
   (OPL ~0.15 µm, depth ~1.9 µm at 0.6 µm light). So "deeper = darker" is
   expected, not "thicker slab = darker".
+
+## SyMBac's AutoOptimiser on the side trenches (2026-12-17)
+
+- Script `outputs/optics_match/scripts/auto_opt.py` (subclass of
+  `SyMBac.auto_optimise.AutoOptimiser`: wider multiplier ranges, plus
+  `main_channel_um`, `outer_channel_um`, `device_blur_um`; lens fixed). 240 TPE +
+  60 CMA-ES trials, ~25 min per run. Gallery and scores:
+  `outputs/2026-12-17_side-trench-gallery/` (`gallery.py`, `*_scores.csv`).
+- Round 1, statistics only (EMD, PSD, GLCM, contrast, moments): wins its own
+  loss but ignores where things are; on Luisa it blurs the cells away.
+  Round 2, + side profile: erases Luisa's cells (fluid ~2). Round 3, + cell
+  profile: cells back, side match slips.
+- Scores (side / cells / loss): Luisa hand fit 1.13 / 0.07 / 4.07, round 3
+  1.61 / 0.08 / 0.48. Erez hand fit 0.70 / 0.85 / 0.66, round 3
+  0.61 / 0.92 / 0.29 (septum washes out). Use the hand fit for Luisa and
+  round 3 for Erez (settings in `real_data/auto_opt_<dataset>_cells.json`).
+  The loss moves ~±0.1 between identical renders (noise).
+- Lesson: the optimiser needs spatial scores (device and cells); worth
+  offering upstream. The manual 'sliding dials' optimiser is not yet tested.
+
+## Gravity vs folding in the crypt (2026-12-17)
+
+- `outputs/custom_geometry/scripts/gravity_check.py`, crypt, default joints,
+  150 frames. Folded / crushed (2nd half): g=0: 4.1/4.2% (seed 0), 6.6/8.4%
+  (seed 1); g=+10: 9.2/11.9% (seed 1); g=+20: 9.3/10.3%, 5.8/9.7%;
+  g=-20: 14.8/19.1%; g=-50: 22/28%; g=+50: all cells pulled out. Gravity does
+  not help; negative values clearly hurt. Folding stays open.
+
+## Re-run with the crushed-cell fix (2026-12-17)
+
+- `STIFF=1` in `luisa_fit.py` / `erez_wide.py`: joints x100 stiffer, own caches (`*_stiff.p`). Crushed cells
+  (<1.5 µm): Luisa 52% -> 0%, Erez 49% -> 0%. Median length 1.5 -> 1.9 µm (Luisa), 2.3 -> 4.1 µm (Erez).
+- Fits unchanged (`stiff_compare.py`, `real_data/stiff_compare.csv`): Luisa cell profile best 0.067 -> 0.061, same
+  settings, 1152-setting ranking agrees (Spearman 0.99); Erez trench 1.16 -> 1.13 (1.2 µm channel), 1.55 -> 1.46
+  (1.7 µm); halo 1.09 -> 1.08. The 16-17 Dec optics stand.
+
+## Sliding-dials parameter scan (2026-12-17)
+
+- `outputs/optics_match/scripts/dial_scan.py`: 512 Sobol points per dataset over `optimise_synth_image`'s slider
+  ranges (multipliers -300..300 / -30..30, sigma 1-20x min, noise 0-0.01, defocus 0-20, halo 0-1, edge floor),
+  device options at the hand fit, stiff sims. Scores: side, cells, loss. Figures `images/2026-12-17_dial_scan_*.png`,
+  summary `real_data/dial_scan_summary.csv`.
+- Half the points fail (halo_start > halo_end: the sliders allow it).
+- Luisa: nothing beats the hand fit on both side and cells (best side+cells 1.21 vs 1.20).
+- Erez: 6 points "beat" it (1.12 vs 1.55), but all are fakes: inverted cells (negative cell level, heavy defocus
+  10-12) or no cells at all (`images/2026-12-17_dial_scan_erez_best.png`). The cell measure (profile across the
+  trench, averaged along it) can't tell dark cells from bright ones or from none. TODO: add an along-trench term
+  (cell/gap rhythm, sign of the cell contrast) before trusting any search.
+- What matters: PDMS level (best 150-270: dark PDMS), fluid level (<= ~50), apodisation sigma (6-17); noise,
+  halo and edge floor barely matter. Negative multipliers in the slider ranges are unphysical; the ranges could be
+  clamped at 0.
+
+## Halo as an Airy disc (2026-12-17)
+
+- No: see `outputs/halo_airy/README.md`. Lens rings give ~0.7 µm bands reaching ~3 µm; true defocus gives
+  shrinking spacings. Erez's bands are 2.3-3.9 µm apart, growing with distance, up to ~12 µm. Hypothesis:
+  interference in a thin gap near the main channel (device, not optics); questions for Erez in that README.
+
+## Luisa model v2: three fixes + phiX174 preset (2026-12-17, evening)
+
+- Gallery 10 real (sharpest trenches, xy003-005, 1.5-3.5 h) vs 10 synthetic:
+  `outputs/2026-12-17_luisa-fit-gallery/` (README has the table). v1 drew the channel beside the slot 3.4-4.2x the
+  PDMS (real 1.03x): the side-profile score was z-scored, so blind to level.
+- Fix 1: renderer `outer_channel_level` (0 = PDMS, 1 = fluid, default 1 = old behaviour) and a fit to real brightness
+  ratios (`optics_match/scripts/level_fit.py`): PDMS 150, fluid 100, level 0.1, cells 2.5, halo top 0.8.
+  Lesson: fit levels to ratios (image / its own PDMS level), never to z-scored profiles alone.
+- Fix 2: trench 1.3 µm with cells up to 2.4 µm matches the share of tilted cells (23% vs 24%; 21 real cells).
+  1.1 µm: 0-4%. Wobble of the darkest column could not separate widths (noise).
+- Fix 3: `SyMBac.drawing.reshape_cell` (roundness 0 capsule .. 1 ellipse, width/length scale; keeps septum
+  narrowing and bends) and `Simulation.draw_simulation_OPL(cell_shape=...)`: a function of the cell snapshot
+  returning reshape arguments, or None. Drawing only; masks follow. Tests: `tests/test_reshape_cell.py`.
+- Preset `SyMBac/presets/phix174_ecoli_c.py`: geometry, stiff joints, PSF, render levels, healthy roundness 0.6,
+  infection rounding schedule (placeholder numbers: rounding over 30 frames to roundness 1, width x1.35,
+  length x0.75; infections at frames 60-120; fixed per cell ID). Tests: `tests/test_preset_phix174.py`.
+- Open: synthetic cells narrower than real (dark body 0.78 vs 1.04 µm): try cell width ~1.2 µm; roundness maybe
+  ~0.3; measure real infected-cell shapes (5-7 h) to replace the placeholders.
+- v3 (late 17 Dec): preset now trench 1.5 µm, cells 1.2 µm wide, roundness 0.3 (dark body 1.86 x 1.00 vs real
+  1.83 x 1.04 µm; `optics_match/scripts/cell_width_check.py`). Infection look in real data (5-7 h): swollen round
+  dark cells AND pale lysed ghosts that stay in the trench (`3body/outputs/2026-12-17_infection_shapes/filmstrips.png`);
+  threshold measures can't size the round cells: hand-outline ~20-30. Ghosts are not modelled yet.
